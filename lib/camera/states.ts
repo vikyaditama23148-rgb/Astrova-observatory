@@ -18,6 +18,9 @@ export type ViewAction =
 export function viewReducer(state: ViewState, action: ViewAction): ViewState {
   switch (action.type) {
     case "select":
+      // Re-selecting the planet that is already focused must NOT restart the camera fly-to,
+      // otherwise the user's zoom is thrown away (a new state object would re-trigger the camera effect).
+      if (state.mode === "PLANET_FOCUS" && state.planetId === action.planetId) return state;
       return { mode: "PLANET_FOCUS", planetId: action.planetId };
     case "explore":
       return state.planetId ? { mode: "PLANET_ORBIT", planetId: state.planetId } : state;
@@ -38,3 +41,14 @@ export const FOCUS_DISTANCE_FACTOR: Record<CameraMode, number> = {
   FREE_SPACE: 0,
   POV_PLANET: 0,
 };
+
+/** Pixels the pointer may travel between press and release for it to still count as a click. */
+export const CLICK_MAX_DRAG_PX = 5;
+
+/**
+ * R3F delivers onClick even when the pointer was dragged (orbiting the camera) and released over a mesh.
+ * `delta` is the pointer travel in pixels; anything above the threshold was a drag, not a selection.
+ */
+export function isDragClick(delta: number): boolean {
+  return delta > CLICK_MAX_DRAG_PX;
+}

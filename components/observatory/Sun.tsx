@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+import { isDragClick } from "@/lib/camera/states";
 import { SUN_VISUAL_RADIUS } from "@/lib/rendering/scale";
 import { createSunTexture } from "@/lib/rendering/textures";
 import { useScene } from "./context";
@@ -366,7 +367,7 @@ export function Sun() {
     <group ref={group}>
       <pointLight intensity={9} decay={0} distance={0} color="#fff3e0" />
 
-      <mesh ref={mesh} material={surface} onClick={(e) => { e.stopPropagation(); onSelect("sun"); }}>
+      <mesh ref={mesh} material={surface} onClick={(e) => { e.stopPropagation(); if (isDragClick(e.delta)) return; onSelect("sun"); }}>
         <sphereGeometry args={[R, quality.sphereSegments, quality.sphereSegments / 2]} />
       </mesh>
 

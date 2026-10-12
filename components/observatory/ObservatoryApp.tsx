@@ -5,6 +5,7 @@ import { INITIAL_VIEW, viewReducer } from "@/lib/camera/states";
 import { MAIN_SITE_LOGIN_URL, MAIN_SITE_ORIGIN, parseContext } from "@/lib/integration/params";
 import { detectCapabilities, type Capabilities } from "@/lib/performance/capabilities";
 import { QUALITY, QUALITY_STORAGE_KEY, isQualityChoice, resolveQuality, type QualityChoice } from "@/lib/performance/quality";
+import { PLANET_BY_ID, isPlanetId } from "@/data/planets";
 import { formatSimTime, type SpeedMultiplier } from "@/lib/simulation/clock";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { FallbackInfo } from "@/components/ui/FallbackInfo";
@@ -13,6 +14,7 @@ import { IntroCredits } from "@/components/ui/IntroCredits";
 import { LayerMenu } from "@/components/ui/LayerMenu";
 import { PlanetNav } from "@/components/ui/PlanetNav";
 import { QualityHint } from "@/components/ui/QualityHint";
+import { SpeedHint } from "@/components/ui/SpeedHint";
 import { QualityMenu } from "@/components/ui/QualityMenu";
 import { SimControls } from "@/components/ui/SimControls";
 import { DEFAULT_LAYERS, type Layers, type ObservatoryScene, type SimState } from "./context";
@@ -40,6 +42,8 @@ export function ObservatoryApp() {
   const [hintEligible, setHintEligible] = useState(false); // from storage: not dismissed and not shown too many times
   const [hintDelay, setHintDelay] = useState(false);
   const [hintClosed, setHintClosed] = useState(false); // closed during this visit
+  const [speedHintIgnored, setSpeedHintIgnored] = useState(false); // "Mengerti": no more speed hints this visit
+  const [speedHintDismissedFor, setSpeedHintDismissedFor] = useState<string | null>(null); // dismissed for this planet only
   const [introDone, setIntroDone] = useState(false); // opening credits; add ?intro=0 to the URL to skip them
 
   const sim = useRef<SimState>({ hours: 0, rotHours: 0, speed: 10, rotationEnabled: true });
@@ -121,6 +125,13 @@ export function ObservatoryApp() {
   }, [dismissHint]);
 
   const changeSpeed = useCallback((s: SpeedMultiplier) => { sim.current.speed = s; setSpeed(s); }, []);
+  const selectedPlanetId = view.planetId && isPlanetId(view.planetId) ? view.planetId : null;
+  // Speed hint: a planet is selected while the simulation runs faster than 1x (zooming into a moving planet is hard).
+  const showSpeedHint = introDone && selectedPlanetId !== null && speed > 1 && !speedHintIgnored && speedHintDismissedFor !== selectedPlanetId;
+  const pauseFromHint = useCallback(() => { changeSpeed(0); setSpeedHintDismissedFor(selectedPlanetId); }, [changeSpeed, selectedPlanetId]);
+  const slowFromHint = useCallback(() => { changeSpeed(1); setSpeedHintDismissedFor(selectedPlanetId); }, [changeSpeed, selectedPlanetId]);
+  const closeSpeedHint = useCallback(() => setSpeedHintIgnored(true), []);
+  const autoHideSpeedHint = useCallback(() => setSpeedHintDismissedFor(selectedPlanetId), [selectedPlanetId]);
   const toggleRotation = useCallback(() => {
     const next = !sim.current.rotationEnabled;
     sim.current.rotationEnabled = next;
@@ -191,7 +202,19 @@ export function ObservatoryApp() {
 
       <LayerMenu layers={layers} onToggle={toggleLayer} />
 
-      {showHint && (resolved === "performance" || resolved === "balanced") && (
+      {showSpeedHint && selectedPlanetId && (
+        <SpeedHint
+          key={selectedPlanetId}
+          speed={speed}
+          planetName={PLANET_BY_ID[selectedPlanetId].name}
+          onPause={pauseFromHint}
+          onSlow={slowFromHint}
+          onClose={closeSpeedHint}
+          onAutoHide={autoHideSpeedHint}
+        />
+      )}
+
+      {showHint && !showSpeedHint && (resolved === "performance" || resolved === "balanced") && (
         <QualityHint level={resolved} onOpenMenu={openQualityMenu} onDismiss={dismissHint} onAutoHide={autoHideHint} />
       )}
 

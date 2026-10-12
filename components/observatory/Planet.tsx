@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import type { PlanetData } from "@/types/planet";
+import { isDragClick } from "@/lib/camera/states";
 import { visualOrbitRadius, visualRadius } from "@/lib/rendering/scale";
 import { createSurfaceTexture } from "@/lib/rendering/textures";
 import { orbitAngle, orbitPosition, rotationAngle } from "@/lib/simulation/clock";
@@ -325,7 +326,7 @@ export function Planet({ data, index }: { data: PlanetData; index: number }) {
   return (
     <group ref={orbitGroup}>
       <group rotation={[0, 0, tilt]}>
-        <mesh ref={spin} material={surfaceMaterial} onClick={(e) => { e.stopPropagation(); onSelect(data.id); }}>
+        <mesh ref={spin} material={surfaceMaterial} onClick={(e) => { e.stopPropagation(); if (isDragClick(e.delta)) return; onSelect(data.id); }}>
           <sphereGeometry args={[radius, seg, seg / 2]} />
         </mesh>
         {cloudMaterial && (
