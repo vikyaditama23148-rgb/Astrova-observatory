@@ -131,7 +131,9 @@ export function requestCachedTexture(
   entry.listeners.add(onUpdate);
 
   return {
-    current: { texture: entry.texture, status: entry.status },
+    get current(): TextureRequestResult {
+      return { texture: entry.texture, status: entry.status };
+    },
     release: () => {
       entry?.listeners.delete(onUpdate);
     },

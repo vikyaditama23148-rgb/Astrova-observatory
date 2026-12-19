@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as THREE from "three";
 import { QUALITY, isQualityChoice } from "@/lib/performance/quality";
 import {
   AdaptiveQualityController,
@@ -8,6 +9,7 @@ import {
   pickSuperiorTargetFps,
   pickSuperiorTextureCap,
 } from "@/lib/performance/superior";
+import { requestCachedTexture } from "@/lib/rendering/textureCache";
 
 describe("SUPERIOR preset & capabilities", () => {
   it("extends quality presets monotonically up to superior", () => {
@@ -75,5 +77,32 @@ describe("AdaptiveQualityController", () => {
     for (let i = 0; i < 120; i++) ctrl.recordFrame(0.04);
     expect(ctrl.getTier()).toBe(1);
     expect(ctrl.getSnapshot().contextLost).toBe(true);
+  });
+});
+
+describe("textureCache", () => {
+  it("exposes live loading -> ready transitions on handle.current and notifies listeners", () => {
+    let onLoadCb: ((img: HTMLImageElement) => void) | undefined;
+    const spy = vi.spyOn(THREE.ImageLoader.prototype, "load").mockImplementation((_url, onLoad) => {
+      onLoadCb = onLoad as (img: HTMLImageElement) => void;
+      return {} as HTMLImageElement;
+    });
+
+    const updates: string[] = [];
+    const handle = requestCachedTexture("/textures/test-earth.jpg", 4096, 8, THREE.RepeatWrapping, () => {
+      updates.push(handle.current.status);
+    });
+
+    expect(handle.current.status).toBe("loading");
+    expect(handle.current.texture).toBeNull();
+
+    onLoadCb?.({ naturalWidth: 1024, naturalHeight: 512, width: 1024, height: 512 } as HTMLImageElement);
+
+    expect(handle.current.status).toBe("ready");
+    expect(handle.current.texture).not.toBeNull();
+    expect(updates).toEqual(["ready"]);
+
+    handle.release();
+    spy.mockRestore();
   });
 });
