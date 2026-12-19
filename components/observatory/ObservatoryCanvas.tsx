@@ -1,31 +1,43 @@
 "use client";
+import { memo, useMemo } from "react";
 import { Canvas } from "@react-three/fiber";
+import type { DeviceHints } from "@/lib/performance/quality";
+import type { AdaptiveSnapshot, AdaptiveTier } from "@/lib/performance/superior";
 import { SolarSystem } from "./SolarSystem";
 import { DebugStats } from "./DebugStats";
 import { SceneProvider, type ObservatoryScene } from "./context";
 
 export interface CanvasProps {
   scene: ObservatoryScene;
+  hints: DeviceHints;
   qualityLabel: string;
   debug: boolean;
   onReady: () => void;
+  onTierChange: (tier: AdaptiveTier) => void;
+  onSnapshot: (snap: AdaptiveSnapshot) => void;
 }
 
-export default function ObservatoryCanvas({ scene, qualityLabel, debug, onReady }: CanvasProps) {
+const ObservatoryCanvas = memo(function ObservatoryCanvas({ scene, hints, qualityLabel, debug, onReady, onTierChange, onSnapshot }: CanvasProps) {
   const q = scene.quality;
+  const dpr = useMemo<[number, number]>(() => [1, q.maxDpr], [q.maxDpr]);
+  const camera = useMemo(() => ({ position: [0, 62, 108] as [number, number, number], fov: 45, near: 0.05, far: 2000 }), []);
+  const glConfig = useMemo(() => ({ antialias: q.antialias, powerPreference: "high-performance" as const }), [q.antialias]);
+
   return (
     <Canvas
       key={q.antialias ? "aa" : "noaa"}
-      dpr={[1, q.maxDpr]}
-      camera={{ position: [0, 62, 108], fov: 45, near: 0.05, far: 2000 }}
-      gl={{ antialias: q.antialias, powerPreference: "high-performance" }}
+      dpr={scene.qualityLevel === "superior" ? undefined : dpr}
+      camera={camera}
+      gl={glConfig}
       onCreated={onReady}
       aria-label="Tampilan 3D Tata Surya. Gunakan daftar planet di layar untuk memilih tanpa mouse."
     >
       <SceneProvider value={scene}>
-        <SolarSystem />
+        <SolarSystem hints={hints} onTierChange={onTierChange} onSnapshot={onSnapshot} />
         {debug && <DebugStats outputId="obs-debug" quality={qualityLabel} />}
       </SceneProvider>
     </Canvas>
   );
-}
+});
+
+export default ObservatoryCanvas;

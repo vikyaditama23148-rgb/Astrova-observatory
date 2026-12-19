@@ -1,4 +1,4 @@
-export type QualityLevel = "performance" | "balanced" | "high" | "ultra";
+export type QualityLevel = "performance" | "balanced" | "high" | "ultra" | "superior";
 export type QualityChoice = QualityLevel | "auto";
 
 export interface QualitySettings {
@@ -16,7 +16,14 @@ export const QUALITY: Record<QualityLevel, QualitySettings> = {
   balanced: { maxDpr: 1.5, textureSize: 1024, sphereSegments: 48, starCount: 3000, atmosphere: true, corona: true, antialias: true },
   high: { maxDpr: 2, textureSize: 2048, sphereSegments: 64, starCount: 5000, atmosphere: true, corona: true, antialias: true },
   ultra: { maxDpr: 2.5, textureSize: 4096, sphereSegments: 96, starCount: 8000, atmosphere: true, corona: true, antialias: true },
+  superior: { maxDpr: 2.5, textureSize: 8192, sphereSegments: 128, starCount: 12000, atmosphere: true, corona: true, antialias: true },
 };
+
+export const SUPERIOR_META = {
+  label: "SUPERIOR",
+  subtitle: "CINEMATIC MAXIMUM FIDELITY",
+  description: "Maximum cinematic rendering with adaptive performance optimization.",
+} as const;
 
 export const QUALITY_STORAGE_KEY = "astrova-observatory:quality";
 
@@ -40,5 +47,5 @@ export function resolveQuality(choice: QualityChoice, hints: DeviceHints): Quali
 }
 
 export function isQualityChoice(v: unknown): v is QualityChoice {
-  return v === "auto" || v === "performance" || v === "balanced" || v === "high" || v === "ultra";
+  return v === "auto" || v === "performance" || v === "balanced" || v === "high" || v === "ultra" || v === "superior";
 }

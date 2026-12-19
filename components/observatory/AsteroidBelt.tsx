@@ -118,12 +118,19 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
+const _tmpM = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+const _e = new THREE.Euler();
+const _p = new THREE.Vector3();
+const _s = new THREE.Vector3();
+
 /** Rock count per quality level (keyed by texture size, which maps 1:1 to the presets). */
 function rockCount(textureSize: number): number {
   if (textureSize <= 512) return 350;
   if (textureSize <= 1024) return 800;
   if (textureSize <= 2048) return 1400;
-  return 2200;
+  if (textureSize <= 4096) return 2200;
+  return 2800;
 }
 
 export function AsteroidBelt() {
@@ -139,7 +146,7 @@ export function AsteroidBelt() {
 
   // Faint dust points so the belt reads as a belt even when zoomed far out (rocks are sub-pixel there).
   const dustGeometry = useMemo(() => {
-    const n = quality.starCount > 4000 ? 7000 : quality.starCount > 2000 ? 4500 : 2200;
+    const n = quality.starCount > 10000 ? 9500 : quality.starCount > 4000 ? 7000 : quality.starCount > 2000 ? 4500 : 2200;
     const belt = generateBelt(n, 777);
     const pos = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
@@ -182,23 +189,18 @@ export function AsteroidBelt() {
     lastHours.current = hours;
 
     const d = data;
-    const tmpM = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const e = new THREE.Euler();
-    const p = new THREE.Vector3();
-    const s = new THREE.Vector3();
     for (let i = 0; i < d.count; i++) {
       const M = d.m0[i] + d.rate[i] * hours;
       const theta = M + 2 * d.e[i] * Math.sin(M); // first-order equation of the centre
       const r = au(d.a[i] * (1 - d.e[i] * d.e[i]) / (1 + d.e[i] * Math.cos(theta)));
-      p.set(Math.cos(theta) * r, r * Math.sin(d.inc[i]) * Math.sin(theta - d.node[i]), -Math.sin(theta) * r);
+      _p.set(Math.cos(theta) * r, r * Math.sin(d.inc[i]) * Math.sin(theta - d.node[i]), -Math.sin(theta) * r);
       const t = hours * d.spin[i];
-      e.set(d.ax[i] + t, d.ay[i] + t * 0.7, d.az[i]);
-      q.setFromEuler(e);
+      _e.set(d.ax[i] + t, d.ay[i] + t * 0.7, d.az[i]);
+      _q.setFromEuler(_e);
       const sz = d.size[i];
-      s.set(sz * d.sx[i], sz, sz * d.sz[i]);
-      tmpM.compose(p, q, s);
-      m.setMatrixAt(i, tmpM);
+      _s.set(sz * d.sx[i], sz, sz * d.sz[i]);
+      _tmpM.compose(_p, _q, _s);
+      m.setMatrixAt(i, _tmpM);
     }
     m.instanceMatrix.needsUpdate = true;
   });

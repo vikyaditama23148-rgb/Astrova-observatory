@@ -1,7 +1,8 @@
 "use client";
 import { createContext, useContext, type MutableRefObject } from "react";
 import type * as THREE from "three";
-import type { QualitySettings } from "@/lib/performance/quality";
+import type { QualityLevel, QualitySettings } from "@/lib/performance/quality";
+import { SUPERIOR_TIERS, type AdaptiveTier, type SuperiorTierConfig } from "@/lib/performance/superior";
 import type { SpeedMultiplier } from "@/lib/simulation/clock";
 import type { ViewState } from "@/lib/camera/states";
 
@@ -32,11 +33,17 @@ export interface ObservatoryScene {
   sim: MutableRefObject<SimState>;
   bodies: MutableRefObject<Map<string, THREE.Object3D>>;
   quality: QualitySettings;
+  qualityLevel: QualityLevel;
+  superiorTier: AdaptiveTier;
+  superiorConfig: SuperiorTierConfig;
+  maxTextureSize: number;
   view: ViewState;
   reducedMotion: boolean;
   onSelect: (id: string) => void;
   onTextureUpgraded: () => void;
 }
+
+export const DEFAULT_SUPERIOR_CONFIG = SUPERIOR_TIERS[0];
 
 const Ctx = createContext<ObservatoryScene | null>(null);
 export const SceneProvider = Ctx.Provider;

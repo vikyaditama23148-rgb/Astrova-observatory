@@ -1,10 +1,11 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { isDragClick } from "@/lib/camera/states";
 import { SUN_VISUAL_RADIUS } from "@/lib/rendering/scale";
 import { createSunTexture } from "@/lib/rendering/textures";
+import { requestCachedTexture } from "@/lib/rendering/textureCache";
 import { useScene } from "./context";
 
 const R = SUN_VISUAL_RADIUS;
@@ -31,6 +32,7 @@ void main() {
 const SURFACE_FRAGMENT = /* glsl */ `
 uniform sampler2D uMap;
 uniform float uTime;
+uniform float uSuperior;
 varying vec3 vPos;
 varying vec3 vN;
 varying vec3 vV;
@@ -50,6 +52,9 @@ float vnoise(vec3 x) {
     mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y),
     f.z);
 }
+float fbm2(vec3 p) {
+  return 0.65 * vnoise(p) + 0.35 * vnoise(p * 2.03 + vec3(1.7, 9.2, 3.1));
+}
 float fbm(vec3 p) {
   float a = 0.5, s = 0.0;
   for (int i = 0; i < OCTAVES; i++) {
@@ -64,29 +69,90 @@ void main() {
   vec3 n = normalize(vPos);
   float t = uTime;
 
-  // Domain-warped convection: bright granules (hot plasma rising) with darker lanes between them.
-  vec3 warp = vec3(fbm(n * 3.0 + t * 0.03), fbm(n * 3.0 + 7.1 - t * 0.03), fbm(n * 3.0 + 13.3 + t * 0.02));
+  // Domain-warped convection: 2-octave warp saves 6 noise evals per fragment while preserving turbulence.
+  vec3 warp = vec3(fbm2(n * 3.0 + t * 0.03), fbm2(n * 3.0 + 7.1 - t * 0.03), fbm2(n * 3.0 + 13.3 + t * 0.02));
   float gran  = fbm(n * 9.0 + warp * 1.5 + vec3(0.0, t * 0.08, 0.0));
-  float gran2 = fbm(n * 22.0 - warp + vec3(t * 0.12, 0.0, 0.0));
-  float cells = smoothstep(0.28, 0.72, gran * 0.65 + gran2 * 0.35);
+  float gran2 = fbm2(n * 22.0 - warp + vec3(t * 0.12, 0.0, 0.0));
+  float cells = smoothstep(0.26, 0.74, gran * 0.65 + gran2 * 0.35);
 
-  // Sunspots: cooler dark patches at low/mid latitudes, drifting very slowly.
-  float spots = smoothstep(0.60, 0.70, fbm(n * 2.2 + 31.7 + t * 0.004));
-  spots *= 1.0 - smoothstep(0.55, 0.85, abs(n.y));
+  // Sunspots: cooler dark umbra + warmer penumbra at low/mid latitudes.
+  float spotNoise = fbm(n * 2.2 + 31.7 + t * 0.004);
+  float latMask = 1.0 - smoothstep(0.55, 0.85, abs(n.y));
+  float spots = smoothstep(0.60, 0.70, spotNoise) * latMask;
+  float umbra = smoothstep(0.66, 0.75, spotNoise) * latMask;
 
   vec3 tex = texture2D(uMap, vUv).rgb;
-  vec3 cool = vec3(1.0, 0.25, 0.02);
-  vec3 hot  = vec3(1.0, 0.88, 0.50);
+  vec3 cool = mix(vec3(1.0, 0.25, 0.02), vec3(0.95, 0.22, 0.02), uSuperior);
+  vec3 hot  = mix(vec3(1.0, 0.88, 0.50), vec3(1.0, 0.90, 0.56), uSuperior);
   vec3 col = mix(cool, hot, cells) * (0.65 + 0.75 * dot(tex, vec3(0.3333)));
-  col *= 1.0 - 0.72 * spots;
+  col *= 1.0 - mix(0.72 * spots, 0.55 * spots + 0.32 * umbra, uSuperior);
 
   // Limb darkening and reddening: the edge looks dimmer and redder because we see higher, cooler layers.
   float mu = clamp(dot(normalize(vN), normalize(vV)), 0.0, 1.0);
-  float limb = 0.32 + 0.68 * pow(mu, 0.5);
-  col = mix(col * vec3(1.0, 0.5, 0.22), col, smoothstep(0.0, 0.7, mu)) * limb;
-  col *= 1.5;
+  float limb = 0.32 + 0.68 * pow(mu, 0.52);
+  col = mix(col * vec3(1.0, 0.46, 0.18), col, smoothstep(0.0, 0.72, mu)) * limb;
+
+  // In SUPERIOR, reserve HDR > 1.05 mainly for bright plasma crests so selective bloom keeps granulation crisp.
+  float hdrGain = mix(1.5, 1.28 + 0.55 * pow(cells, 2.0) * (1.0 - spots), uSuperior);
+  col *= hdrGain;
 
   gl_FragColor = vec4(col, 1.0);
+  #include <colorspace_fragment>
+}`;
+
+/* Volumetric-style analytical radial corona sphere (SUPERIOR). */
+const CORONA_VOL_VERTEX = /* glsl */ `
+varying vec3 vWP;
+void main() {
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWP = wp.xyz;
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}`;
+
+const CORONA_VOL_FRAGMENT = /* glsl */ `
+uniform float uTime;
+uniform float uSunRadius;
+uniform float uCoronaRadius;
+varying vec3 vWP;
+
+float hash2(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+float noise2(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash2(i), hash2(i + vec2(1.0, 0.0)), f.x),
+    mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+
+void main() {
+  vec3 O = cameraPosition;
+  vec3 D = normalize(vWP - cameraPosition);
+  float b = dot(O, D);
+  vec3 closest = O - D * b;
+  float r = length(closest);
+
+  float h = clamp((r - uSunRadius) / max(uCoronaRadius - uSunRadius, 1e-4), 0.0, 1.0);
+  float radial = exp(-h * 4.2) * (1.0 - smoothstep(0.60, 1.0, h));
+  if (radial <= 0.001) discard;
+
+  vec3 dir = normalize(closest + 1e-5);
+  float ang1 = atan(dir.y, dir.x);
+  float ang2 = asin(clamp(dir.z, -1.0, 1.0));
+  float s1 = noise2(vec2(ang1 * 4.0 + uTime * 0.06, ang2 * 3.0 - h * 1.4));
+  float s2 = noise2(vec2(ang1 * 9.0 - uTime * 0.09, ang2 * 6.0 + h * 2.1));
+  float streamers = 0.65 + 0.55 * (s1 * 0.65 + s2 * 0.35);
+
+  vec3 innerCol = vec3(1.0, 0.78, 0.42);
+  vec3 outerCol = vec3(0.95, 0.36, 0.10);
+  vec3 col = mix(innerCol, outerCol, smoothstep(0.0, 0.75, h));
+  float alpha = clamp(radial * streamers * 0.44, 0.0, 0.75);
+
+  gl_FragColor = vec4(col * alpha, alpha);
   #include <colorspace_fragment>
 }`;
 
@@ -162,26 +228,22 @@ function raysTexture(seed: number): THREE.CanvasTexture {
   return new THREE.CanvasTexture(c);
 }
 
-/** Loads public/textures/sun.jpg. If the file is missing, the procedural texture stays. */
-function useRealSunTexture(): THREE.Texture | null {
+/** Loads public/textures/sun.jpg via shared texture cache. Missing file -> null. */
+function useRealSunTexture(anisotropyCap: number): THREE.Texture | null {
+  const maxAniso = useThree((s) => s.gl.capabilities.getMaxAnisotropy());
+  const glMaxTex = useThree((s) => s.gl.capabilities.maxTextureSize);
   const [tex, setTex] = useState<THREE.Texture | null>(null);
   useEffect(() => {
     let cancelled = false;
-    let loaded: THREE.Texture | null = null;
-    new THREE.TextureLoader().load(
-      REAL_SUN_URL,
-      (t) => {
-        if (cancelled) { t.dispose(); return; }
-        t.colorSpace = THREE.SRGBColorSpace;
-        t.anisotropy = 4;
-        loaded = t;
-        setTex(t);
-      },
-      undefined,
-      () => { /* missing file: keep procedural fallback */ },
-    );
-    return () => { cancelled = true; loaded?.dispose(); };
-  }, []);
+    let handle: ReturnType<typeof requestCachedTexture> | null = null;
+    const sync = () => {
+      if (cancelled || !handle) return;
+      setTex(handle.current.texture);
+    };
+    handle = requestCachedTexture(REAL_SUN_URL, Math.min(4096, glMaxTex), Math.min(anisotropyCap, maxAniso), THREE.RepeatWrapping, sync);
+    const raf = window.requestAnimationFrame(sync);
+    return () => { cancelled = true; window.cancelAnimationFrame(raf); handle?.release(); };
+  }, [anisotropyCap, maxAniso, glMaxTex]);
   return tex;
 }
 
@@ -295,7 +357,10 @@ function tierOf(textureSize: number): number {
 }
 
 export function Sun() {
-  const { quality, bodies, onSelect, sim } = useScene();
+  const { quality, qualityLevel, superiorConfig, bodies, onSelect, sim } = useScene();
+  const isSuperior = qualityLevel === "superior";
+  const useSuperiorShader = isSuperior && superiorConfig.cinematicShaders;
+  const useVolCorona = isSuperior && superiorConfig.volumetricCorona;
   const group = useRef<THREE.Group>(null);
   const mesh = useRef<THREE.Mesh>(null);
   const glowInner = useRef<THREE.Sprite>(null);
@@ -306,7 +371,7 @@ export function Sun() {
   const clock = useRef(0);
 
   const fallback = useMemo(() => createSunTexture(Math.min(quality.textureSize, 2048)), [quality.textureSize]);
-  const realTex = useRealSunTexture();
+  const realTex = useRealSunTexture(isSuperior ? superiorConfig.anisotropyCap : 4);
   const map = realTex ?? fallback;
 
   const glowSoft = useMemo(() => glowTexture(2.4), []);
@@ -320,7 +385,7 @@ export function Sun() {
       vertexShader: SURFACE_VERTEX,
       fragmentShader: SURFACE_FRAGMENT,
       defines: { OCTAVES: octaves },
-      uniforms: { uMap: { value: null }, uTime: { value: 0 } },
+      uniforms: { uMap: { value: null }, uTime: { value: 0 }, uSuperior: { value: 0 } },
     }),
     [octaves],
   );
@@ -331,10 +396,25 @@ export function Sun() {
     }),
     [],
   );
+  const coronaVol = useMemo(
+    () => new THREE.ShaderMaterial({
+      vertexShader: CORONA_VOL_VERTEX,
+      fragmentShader: CORONA_VOL_FRAGMENT,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.BackSide,
+      blending: THREE.AdditiveBlending,
+      uniforms: { uTime: { value: 0 }, uSunRadius: { value: R }, uCoronaRadius: { value: R * 2.65 } },
+    }),
+    [],
+  );
 
   useEffect(() => { setUniform(surface, "uMap", map); }, [surface, map]);
+  useEffect(() => { setUniform(surface, "uSuperior", useSuperiorShader ? 1 : 0); }, [surface, useSuperiorShader]);
+  useEffect(() => { setUniform(rim, "uIntensity", useSuperiorShader ? 0.72 : 0.9); }, [rim, useSuperiorShader]);
   useEffect(() => () => surface.dispose(), [surface]);
   useEffect(() => () => rim.dispose(), [rim]);
+  useEffect(() => () => coronaVol.dispose(), [coronaVol]);
   useEffect(() => () => fallback.dispose(), [fallback]);
   useEffect(() => () => glowSoft.dispose(), [glowSoft]);
   useEffect(() => () => glowWide.dispose(), [glowWide]);
@@ -351,17 +431,18 @@ export function Sun() {
     if (sim.current.speed !== 0) clock.current += dt; // the Sun's surface boils in real time, frozen while paused
     const c = clock.current;
     setUniform(surface, "uTime", c);
+    if (useVolCorona) setUniform(coronaVol, "uTime", c);
     if (mesh.current) mesh.current.rotation.y += dt * 0.02;
 
     const pulse = 1 + 0.035 * Math.sin(c * 0.8) + 0.02 * Math.sin(c * 2.3 + 1.3);
-    glowInner.current?.scale.setScalar(R * 3.4 * pulse);
+    glowInner.current?.scale.setScalar(R * (useSuperiorShader ? 3.1 : 3.4) * pulse);
     glowOuter.current?.scale.setScalar(R * 7.5 * (1 + 0.02 * Math.sin(c * 0.5)));
     glowHalo.current?.scale.setScalar(R * 15);
     if (raysA.current) raysA.current.material.rotation = c * 0.012;
     if (raysB.current) raysB.current.material.rotation = -c * 0.008 + 1.0;
   });
 
-  const loops = [0, 4, 6, 8][tierOf(quality.textureSize)];
+  const loops = isSuperior ? 10 : [0, 4, 6, 8][tierOf(quality.textureSize)];
 
   return (
     <group ref={group}>
@@ -377,25 +458,33 @@ export function Sun() {
         <primitive object={rim} attach="material" />
       </mesh>
 
+      {/* Volumetric-style radial corona (SUPERIOR) */}
+      {useVolCorona && (
+        <mesh scale={2.65} raycast={() => null} renderOrder={2}>
+          <sphereGeometry args={[R, 48, 24]} />
+          <primitive object={coronaVol} attach="material" />
+        </mesh>
+      )}
+
       {/* Glow layers (cheap; always on) */}
       <sprite ref={glowInner} raycast={() => null}>
-        <spriteMaterial map={glowSoft} color="#fff0c4" transparent opacity={0.95} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
+        <spriteMaterial map={glowSoft} color="#fff0c4" transparent opacity={useSuperiorShader ? 0.62 : 0.95} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
       </sprite>
       <sprite ref={glowOuter} raycast={() => null}>
-        <spriteMaterial map={glowWide} color="#ff9a3a" transparent opacity={0.4} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
+        <spriteMaterial map={glowWide} color="#ff9a3a" transparent opacity={useSuperiorShader ? 0.28 : 0.4} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
       </sprite>
 
       {/* Corona streamers, outer halo and prominences (Balanced quality and up) */}
       {quality.corona && rays1 && rays2 && (
         <>
           <sprite ref={glowHalo} raycast={() => null}>
-            <spriteMaterial map={glowWide} color="#ff7a24" transparent opacity={0.13} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
+            <spriteMaterial map={glowWide} color="#ff7a24" transparent opacity={useSuperiorShader ? 0.10 : 0.13} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
           </sprite>
           <sprite ref={raysA} scale={[R * 11, R * 11, 1]} raycast={() => null}>
-            <spriteMaterial map={rays1} color="#ffd89a" transparent opacity={0.3} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
+            <spriteMaterial map={rays1} color="#ffd89a" transparent opacity={useSuperiorShader ? 0.20 : 0.3} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
           </sprite>
           <sprite ref={raysB} scale={[R * 9, R * 9, 1]} raycast={() => null}>
-            <spriteMaterial map={rays2} color="#ffb870" transparent opacity={0.22} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
+            <spriteMaterial map={rays2} color="#ffb870" transparent opacity={useSuperiorShader ? 0.15 : 0.22} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
           </sprite>
           {loops > 0 && <SolarFlares loops={loops} dot={glowSoft} />}
         </>

@@ -5,6 +5,7 @@ import { INITIAL_VIEW, viewReducer } from "@/lib/camera/states";
 import { MAIN_SITE_LOGIN_URL, MAIN_SITE_ORIGIN, parseContext } from "@/lib/integration/params";
 import { detectCapabilities, type Capabilities } from "@/lib/performance/capabilities";
 import { QUALITY, QUALITY_STORAGE_KEY, isQualityChoice, resolveQuality, type QualityChoice } from "@/lib/performance/quality";
+import { SUPERIOR_TIERS, pickSuperiorTextureCap, type AdaptiveSnapshot, type AdaptiveTier } from "@/lib/performance/superior";
 import { PLANET_BY_ID, isPlanetId } from "@/data/planets";
 import { formatSimTime, type SpeedMultiplier } from "@/lib/simulation/clock";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
@@ -45,6 +46,8 @@ export function ObservatoryApp() {
   const [speedHintIgnored, setSpeedHintIgnored] = useState(false); // "Mengerti": no more speed hints this visit
   const [speedHintDismissedFor, setSpeedHintDismissedFor] = useState<string | null>(null); // dismissed for this planet only
   const [introDone, setIntroDone] = useState(false); // opening credits; add ?intro=0 to the URL to skip them
+  const [superiorTier, setSuperiorTier] = useState<AdaptiveTier>(0);
+  const [superiorSnapshot, setSuperiorSnapshot] = useState<AdaptiveSnapshot | null>(null);
 
   const sim = useRef<SimState>({ hours: 0, rotHours: 0, speed: 10, rotationEnabled: true });
   const bodies = useRef(new Map<string, THREE.Object3D>());
@@ -94,6 +97,8 @@ export function ObservatoryApp() {
   const resolved = caps ? resolveQuality(choice, caps.hints) : "balanced";
   const quality = QUALITY[resolved];
   const noWebgl = caps !== null && !caps.webgl;
+  const superiorConfig = SUPERIOR_TIERS[superiorTier];
+  const maxTextureSize = caps ? pickSuperiorTextureCap(caps.hints, caps.hints.maxTextureSize) : 4096;
 
   // Quality hint: only for people on automatic quality whose level can still go up, a few seconds after the scene is ready.
   useEffect(() => {
@@ -156,8 +161,21 @@ export function ObservatoryApp() {
   const onReady = useCallback(() => setReady(true), []);
 
   const scene: ObservatoryScene = useMemo(
-    () => ({ sim, bodies, quality, view, reducedMotion, onSelect, onTextureUpgraded, layers }),
-    [quality, view, reducedMotion, onSelect, onTextureUpgraded, layers],
+    () => ({
+      sim,
+      bodies,
+      quality,
+      qualityLevel: resolved,
+      superiorTier,
+      superiorConfig,
+      maxTextureSize,
+      view,
+      reducedMotion,
+      onSelect,
+      onTextureUpgraded,
+      layers,
+    }),
+    [quality, resolved, superiorTier, superiorConfig, maxTextureSize, view, reducedMotion, onSelect, onTextureUpgraded, layers],
   );
 
   return (
@@ -167,7 +185,15 @@ export function ObservatoryApp() {
           <FallbackInfo reason="Peramban atau perangkat ini tidak mendukung WebGL." />
         ) : caps ? (
           <ErrorBoundary fallback={(e) => <FallbackInfo reason={`Terjadi kesalahan saat memuat adegan 3D (${e.message}).`} />}>
-            <ObservatoryCanvas scene={scene} qualityLabel={resolved} debug={debug} onReady={onReady} />
+            <ObservatoryCanvas
+              scene={scene}
+              hints={caps.hints}
+              qualityLabel={resolved}
+              debug={debug}
+              onReady={onReady}
+              onTierChange={setSuperiorTier}
+              onSnapshot={setSuperiorSnapshot}
+            />
           </ErrorBoundary>
         ) : null}
       </div>
@@ -189,7 +215,7 @@ export function ObservatoryApp() {
         </div>
         <div className="obs-header-right" style={{ flexWrap: "nowrap" }}>
           <span className="obs-badge" title="Ukuran dan jarak dikompresi agar semua benda muat di layar">Visualisasi tidak sesuai skala</span>
-          <QualityMenu choice={choice} resolved={resolved} onChange={changeQuality} />
+          <QualityMenu choice={choice} resolved={resolved} superiorSnapshot={superiorSnapshot} onChange={changeQuality} />
           <a className="obs-return" style={{ whiteSpace: "nowrap", flex: "none" }} href={returnTo ?? MAIN_SITE_LOGIN_URL}>↩ Kembali ke Astrova</a>
         </div>
       </header>

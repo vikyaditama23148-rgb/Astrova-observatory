@@ -29,7 +29,7 @@ const COPY: Record<"performance" | "balanced", { title: string; body: string }> 
   },
   balanced: {
     title: "Ada grafik yang lebih tajam",
-    body: "Saat ini memakai kualitas Seimbang. Pilihan Tinggi atau Ultra di menu Kualitas (bagian atas layar) memberi tekstur lebih tajam serta lebih banyak bintang dan partikel, tetapi butuh perangkat yang kuat.",
+    body: "Saat ini memakai kualitas Seimbang. Pilihan Tinggi, Ultra, atau SUPERIOR di menu Kualitas (bagian atas layar) memberi pencahayaan sinematik, tekstur lebih tajam, dan rendering adaptif.",
   },
 };
 
