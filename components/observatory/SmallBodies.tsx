@@ -104,7 +104,7 @@ function buildTail(dust: number, ion: number, seed: number) {
 }
 
 function Comet({ data, tier, index }: { data: CometData; tier: 0 | 1 | 2 | 3; index: number }) {
-  const { sim, layers } = useScene();
+  const { sim, layers, cinematicActive } = useScene();
   const dot = useDotTexture();
   const group = useRef<THREE.Group>(null);
   const nucleus = useRef<THREE.Mesh>(null);
@@ -206,7 +206,7 @@ function Comet({ data, tier, index }: { data: CometData; tier: 0 | 1 | 2 | 3; in
 
   return (
     <>
-      {layers.orbits && <primitive object={orbitLine} raycast={() => null} />}
+      {layers.orbits && !cinematicActive && <primitive object={orbitLine} raycast={() => null} />}
       <group ref={group}>
         <mesh ref={nucleus} raycast={() => null}>
           <icosahedronGeometry args={[0.14, 1]} />
@@ -218,9 +218,11 @@ function Comet({ data, tier, index }: { data: CometData; tier: 0 | 1 | 2 | 3; in
         <points ref={pointsRef} geometry={tailGeometry} frustumCulled={false} raycast={() => null}>
           <pointsMaterial map={dot} size={3} sizeAttenuation={false} vertexColors transparent depthWrite={false} blending={THREE.AdditiveBlending} />
         </points>
-        <sprite position={[0, 1.1, 0]} scale={[0.12, 0.03, 1]} raycast={() => null} renderOrder={10}>
-          <spriteMaterial map={labelTex} transparent depthTest={false} sizeAttenuation={false} opacity={0.85} toneMapped={false} />
-        </sprite>
+        {!cinematicActive && (
+          <sprite position={[0, 1.1, 0]} scale={[0.12, 0.03, 1]} raycast={() => null} renderOrder={10}>
+            <spriteMaterial map={labelTex} transparent depthTest={false} sizeAttenuation={false} opacity={0.85} toneMapped={false} />
+          </sprite>
+        )}
       </group>
     </>
   );

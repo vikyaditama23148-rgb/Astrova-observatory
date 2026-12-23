@@ -38,6 +38,7 @@ export interface ObservatoryScene {
   superiorConfig: SuperiorTierConfig;
   maxTextureSize: number;
   view: ViewState;
+  cinematicActive: boolean;
   reducedMotion: boolean;
   onSelect: (id: string) => void;
   onTextureUpgraded: () => void;

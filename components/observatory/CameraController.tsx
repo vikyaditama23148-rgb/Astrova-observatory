@@ -19,16 +19,58 @@ function bodyRadius(id: string | null): number {
   return 1;
 }
 
-export function CameraController() {
+function restoreCameraPose(
+  camera: THREE.Camera,
+  controls: ComponentRef<typeof OrbitControls> | null,
+  saved: { pos: THREE.Vector3; target: THREE.Vector3; fov: number },
+): void {
+  camera.position.copy(saved.pos);
+  if (camera instanceof THREE.PerspectiveCamera) {
+    camera.fov = saved.fov;
+    camera.updateProjectionMatrix();
+  }
+  if (controls) {
+    controls.target.copy(saved.target);
+    controls.update();
+  }
+}
+
+export function CameraController({ disabled = false }: { disabled?: boolean }) {
   const { view, bodies, reducedMotion } = useScene();
   const controls = useRef<ComponentRef<typeof OrbitControls>>(null);
   const camera = useThree((s) => s.camera);
   const transition = useRef(createTransition());
   const lastFocus = useRef(new THREE.Vector3());
   const follow = useRef(new THREE.Vector3());
+  const savedPose = useRef<{ pos: THREE.Vector3; target: THREE.Vector3; fov: number } | null>(null);
+  const wasDisabled = useRef(false);
+
+  // Snapshot and restore the exploration camera cleanly around cinematic mode.
+  useEffect(() => {
+    const c = controls.current;
+    if (disabled && !wasDisabled.current) {
+      wasDisabled.current = true;
+      savedPose.current = {
+        pos: camera.position.clone(),
+        target: c ? c.target.clone() : new THREE.Vector3(),
+        fov: camera instanceof THREE.PerspectiveCamera ? camera.fov : 45,
+      };
+    } else if (!disabled && wasDisabled.current) {
+      wasDisabled.current = false;
+      const saved = savedPose.current;
+      if (saved) {
+        restoreCameraPose(camera, c, saved);
+        savedPose.current = null;
+      }
+      const body = view.planetId ? bodies.current.get(view.planetId) : undefined;
+      if (body) body.getWorldPosition(lastFocus.current);
+      else lastFocus.current.set(0, 0, 0);
+    }
+  }, [disabled, camera, bodies, view.planetId]);
 
   // Start a fly-to whenever the view state changes.
   useEffect(() => {
+    if (disabled) return;
     const c = controls.current;
     if (!c) return;
     const t = transition.current;
@@ -67,7 +109,7 @@ export function CameraController() {
     beginTransition(t, c, { dir, distance, minD, maxD });
     if (body) body.getWorldPosition(lastFocus.current);
     else lastFocus.current.set(0, 0, 0);
-  }, [view, bodies, camera]);
+  }, [view, bodies, camera, disabled]);
 
   // The user grabbing the controls (drag, wheel, pinch) ends the fly-to so it can never pull the zoom back.
   const handleStart = useCallback(() => {
@@ -76,6 +118,7 @@ export function CameraController() {
   }, [camera]);
 
   useFrame((_, dt) => {
+    if (disabled) return;
     const c = controls.current;
     if (!c || view.mode === "FREE_SPACE") return;
     const body = view.planetId ? bodies.current.get(view.planetId) : undefined;
@@ -89,5 +132,5 @@ export function CameraController() {
     c.update();
   });
 
-  return <OrbitControls ref={controls} makeDefault enableDamping dampingFactor={0.08} enablePan={false} rotateSpeed={0.6} zoomSpeed={0.8} onStart={handleStart} />;
+  return <OrbitControls ref={controls} enabled={!disabled} makeDefault enableDamping dampingFactor={0.08} enablePan={false} rotateSpeed={0.6} zoomSpeed={0.8} onStart={handleStart} />;
 }

@@ -19,6 +19,18 @@ import { SpeedHint } from "@/components/ui/SpeedHint";
 import { QualityMenu } from "@/components/ui/QualityMenu";
 import { SimControls } from "@/components/ui/SimControls";
 import { DEFAULT_LAYERS, type Layers, type ObservatoryScene, type SimState } from "./context";
+import type { CinematicRunnerProps } from "./SolarSystem";
+import { CinematicAudioManager } from "@/lib/cinematic/audio";
+import { CinematicNarrationManager } from "@/lib/cinematic/narration";
+import {
+  CINEMATIC_SCENES,
+  CINEMATIC_SHOTS,
+  type CinematicSceneDef,
+  type CinematicShotDef,
+  type NarrationCue,
+  type OpeningPhaseId,
+} from "@/lib/cinematic/timeline";
+import { CinematicOverlay, type CinematicStage } from "@/components/cinematic/CinematicOverlay";
 import type * as THREE from "three";
 
 const ObservatoryCanvas = dynamic(() => import("./ObservatoryCanvas"), { ssr: false });
@@ -49,8 +61,25 @@ export function ObservatoryApp() {
   const [superiorTier, setSuperiorTier] = useState<AdaptiveTier>(0);
   const [superiorSnapshot, setSuperiorSnapshot] = useState<AdaptiveSnapshot | null>(null);
 
+  // Cinematic 120s Documentary state
+  const [cinematicOpen, setCinematicOpen] = useState(false);
+  const [cinematicStage, setCinematicStage] = useState<CinematicStage>("lobby");
+  const [cinematicScene, setCinematicScene] = useState<CinematicSceneDef>(CINEMATIC_SCENES[0]);
+  const [cinematicShot, setCinematicShot] = useState<CinematicShotDef>(CINEMATIC_SHOTS[0]);
+  const [cinematicCue, setCinematicCue] = useState<NarrationCue | null>(null);
+  const [openingPhase, setOpeningPhase] = useState<OpeningPhaseId | null>("into-darkness");
+  const [soundOn, setSoundOn] = useState(true);
+  const [subtitlesOn, setSubtitlesOn] = useState(true);
+  const [narrationOn, setNarrationOn] = useState(false);
+  const [musicVolume, setMusicVolume] = useState(0.65);
+  const [narrationVolume, setNarrationVolume] = useState(0.85);
+
   const sim = useRef<SimState>({ hours: 0, rotHours: 0, speed: 10, rotationEnabled: true });
   const bodies = useRef(new Map<string, THREE.Object3D>());
+  const savedSimRef = useRef<SimState | null>(null);
+  const cinematicElapsedRef = useRef(0);
+  const audioRef = useRef<CinematicAudioManager | null>(null);
+  const narrationRef = useRef<CinematicNarrationManager | null>(null);
 
   // One-time client setup (deferred a frame: reads browser-only state without a synchronous setState in the effect).
   useEffect(() => {
@@ -78,11 +107,18 @@ export function ObservatoryApp() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") dispatch({ type: "reset" });
+      if (e.key === "Escape" && !cinematicOpen) dispatch({ type: "reset" });
       if ((e.key === "d" || e.key === "D") && e.shiftKey && !(e.target instanceof HTMLSelectElement)) setDebug((v) => !v);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+  }, [cinematicOpen]);
+
+  useEffect(() => {
+    return () => {
+      audioRef.current?.dispose();
+      narrationRef.current?.dispose();
+    };
   }, []);
 
   // Cheap DOM update for the sim-time label (no React re-render per frame).
@@ -160,6 +196,142 @@ export function ObservatoryApp() {
   const onTextureUpgraded = useCallback(() => setUpgraded((n) => Math.min(PLANET_COUNT, n + 1)), []);
   const onReady = useCallback(() => setReady(true), []);
 
+  const ensureAudioManagers = useCallback(() => {
+    if (!audioRef.current) audioRef.current = new CinematicAudioManager();
+    if (!narrationRef.current) narrationRef.current = new CinematicNarrationManager();
+    return { audio: audioRef.current, narration: narrationRef.current };
+  }, []);
+
+  const enterCinematic = useCallback(() => {
+    savedSimRef.current = { ...sim.current };
+    cinematicElapsedRef.current = 0;
+    setCinematicScene(CINEMATIC_SCENES[0]);
+    setCinematicShot(CINEMATIC_SHOTS[0]);
+    setCinematicCue(null);
+    setOpeningPhase("into-darkness");
+    setCinematicStage("lobby");
+    setCinematicOpen(true);
+  }, []);
+
+  const playCinematic = useCallback(() => {
+    const { audio, narration } = ensureAudioManagers();
+    cinematicElapsedRef.current = 0;
+    narration.resetHistory();
+    narration.setEnabled(narrationOn);
+    narration.setMuted(!soundOn);
+    narration.setVolume(narrationVolume);
+    audio.setMusicVolume(musicVolume);
+    audio.setMuted(!soundOn);
+    audio.start(0);
+    setCinematicStage("playing");
+  }, [ensureAudioManagers, narrationOn, soundOn, narrationVolume, musicVolume]);
+
+  const toggleCinematicPause = useCallback(() => {
+    const { audio, narration } = ensureAudioManagers();
+    setCinematicStage((prev) => {
+      if (prev === "playing") {
+        audio.pause();
+        narration.pause();
+        return "paused";
+      }
+      if (prev === "paused") {
+        audio.resume(cinematicElapsedRef.current);
+        narration.resume();
+        return "playing";
+      }
+      return prev;
+    });
+  }, [ensureAudioManagers]);
+
+  const skipCinematicIntro = useCallback(() => {
+    const { audio, narration } = ensureAudioManagers();
+    const jumpSec = CINEMATIC_SCENES[1].startSec; // jump cleanly to 00:40 Scene 02 (The Sun)
+    cinematicElapsedRef.current = jumpSec;
+    audio.seek(jumpSec);
+    narration.resetHistory();
+    setCinematicScene(CINEMATIC_SCENES[1]);
+    setCinematicShot(CINEMATIC_SHOTS[1]);
+    setCinematicCue(null);
+    setOpeningPhase(null);
+  }, [ensureAudioManagers]);
+
+  const exitCinematic = useCallback(() => {
+    audioRef.current?.dispose();
+    audioRef.current = null;
+    narrationRef.current?.dispose();
+    narrationRef.current = null;
+    if (savedSimRef.current) {
+      sim.current.hours = savedSimRef.current.hours;
+      sim.current.rotHours = savedSimRef.current.rotHours;
+      sim.current.speed = savedSimRef.current.speed;
+      sim.current.rotationEnabled = savedSimRef.current.rotationEnabled;
+      savedSimRef.current = null;
+    }
+    setCinematicOpen(false);
+    setCinematicStage("lobby");
+  }, []);
+
+  const toggleCinematicSound = useCallback(() => {
+    setSoundOn((prev) => {
+      const next = !prev;
+      audioRef.current?.setMuted(!next);
+      narrationRef.current?.setMuted(!next);
+      return next;
+    });
+  }, []);
+
+  const toggleCinematicSubtitles = useCallback(() => setSubtitlesOn((v) => !v), []);
+
+  const toggleCinematicNarration = useCallback(() => {
+    setNarrationOn((prev) => {
+      const next = !prev;
+      narrationRef.current?.setEnabled(next);
+      return next;
+    });
+  }, []);
+
+  const changeMusicVolume = useCallback((v: number) => {
+    setMusicVolume(v);
+    audioRef.current?.setMusicVolume(v);
+  }, []);
+
+  const changeNarrationVolume = useCallback((v: number) => {
+    setNarrationVolume(v);
+    narrationRef.current?.setVolume(v);
+  }, []);
+
+  const onCinematicFrameSync = useCallback((elapsedSec: number, _sceneIndex: number, isPlaying: boolean) => {
+    audioRef.current?.syncTimeline(elapsedSec);
+    narrationRef.current?.syncTimeline(elapsedSec, isPlaying);
+  }, []);
+
+  const onCinematicStateChange = useCallback(
+    (sc: CinematicSceneDef, sh: CinematicShotDef, cue: NarrationCue | null, phase: OpeningPhaseId | null) => {
+      setCinematicScene(sc);
+      setCinematicShot(sh);
+      setCinematicCue(cue);
+      setOpeningPhase(phase);
+    },
+    [],
+  );
+
+  const onCinematicComplete = useCallback(() => {
+    setCinematicStage("completed");
+    audioRef.current?.pause();
+  }, []);
+
+  const cinematicActive = cinematicOpen && cinematicStage !== "lobby";
+  const cinematicRunner: CinematicRunnerProps | null = useMemo(
+    () => (cinematicActive ? {
+      playing: cinematicStage === "playing",
+      elapsedRef: cinematicElapsedRef,
+      onFrameSync: onCinematicFrameSync,
+      onStateChange: onCinematicStateChange,
+      onComplete: onCinematicComplete,
+    } : null),
+    [cinematicActive, cinematicStage, onCinematicFrameSync, onCinematicStateChange, onCinematicComplete],
+  );
+
   const scene: ObservatoryScene = useMemo(
     () => ({
       sim,
@@ -170,12 +342,13 @@ export function ObservatoryApp() {
       superiorConfig,
       maxTextureSize,
       view,
+      cinematicActive,
       reducedMotion,
       onSelect,
       onTextureUpgraded,
       layers,
     }),
-    [quality, resolved, superiorTier, superiorConfig, maxTextureSize, view, reducedMotion, onSelect, onTextureUpgraded, layers],
+    [quality, resolved, superiorTier, superiorConfig, maxTextureSize, view, cinematicActive, reducedMotion, onSelect, onTextureUpgraded, layers],
   );
 
   return (
@@ -190,6 +363,7 @@ export function ObservatoryApp() {
               hints={caps.hints}
               qualityLabel={resolved}
               debug={debug}
+              cinematic={cinematicRunner}
               onReady={onReady}
               onTierChange={setSuperiorTier}
               onSnapshot={setSuperiorSnapshot}
@@ -198,66 +372,110 @@ export function ObservatoryApp() {
         ) : null}
       </div>
 
-      <header className="obs-header">
-        <div>
-          <h1>ASTROVA OBSERVATORY</h1>
-          {view.planetId ? (
-            <button
-              type="button"
-              onClick={() => dispatch({ type: "reset" })}
-              style={{ marginTop: 4, minHeight: 36, padding: "0 14px", borderRadius: 999, border: "1px solid var(--accent)", background: "var(--panel)", color: "var(--text)", fontSize: "0.8rem", cursor: "pointer", backdropFilter: "blur(6px)", whiteSpace: "nowrap" }}
-            >
-              ← Kembali ke Tata Surya
-            </button>
-          ) : (
-            <p>Jelajahi Tata Surya.</p>
+      {!cinematicOpen && (
+        <>
+          <header className="obs-header">
+            <div>
+              <h1>ASTROVA OBSERVATORY</h1>
+              {view.planetId ? (
+                <button
+                  type="button"
+                  onClick={() => dispatch({ type: "reset" })}
+                  style={{ marginTop: 4, minHeight: 36, padding: "0 14px", borderRadius: 999, border: "1px solid var(--accent)", background: "var(--panel)", color: "var(--text)", fontSize: "0.8rem", cursor: "pointer", backdropFilter: "blur(6px)", whiteSpace: "nowrap" }}
+                >
+                  ← Kembali ke Tata Surya
+                </button>
+              ) : (
+                <p>Jelajahi Tata Surya.</p>
+              )}
+            </div>
+            <div className="obs-header-right" style={{ justifyContent: "flex-end" }}>
+              <span className="obs-badge" title="Ukuran dan jarak dikompresi agar semua benda muat di layar">Visualisasi tidak sesuai skala</span>
+              {ready && !noWebgl && (
+                <button
+                  type="button"
+                  onClick={enterCinematic}
+                  style={{
+                    minHeight: 32, padding: "0 12px", borderRadius: 6, cursor: "pointer",
+                    border: "1px solid var(--accent)", background: "rgba(127, 208, 255, 0.16)",
+                    color: "var(--text)", fontSize: "0.74rem", fontWeight: 600, letterSpacing: "0.06em",
+                    whiteSpace: "nowrap", flex: "none",
+                  }}
+                >
+                  ▶ ENTER CINEMATIC EXPERIENCE
+                </button>
+              )}
+              <QualityMenu choice={choice} resolved={resolved} superiorSnapshot={superiorSnapshot} onChange={changeQuality} />
+              <a className="obs-return" style={{ whiteSpace: "nowrap", flex: "none" }} href={returnTo ?? MAIN_SITE_LOGIN_URL}>↩ Kembali ke Astrova</a>
+            </div>
+          </header>
+
+          {debug && <div id="obs-debug" className="obs-debug" aria-hidden="true">memuat statistik…</div>}
+
+          {view.planetId && (
+            <InfoCard id={view.planetId} rotationEnabled={rotationEnabled} onToggleRotation={toggleRotation} />
           )}
-        </div>
-        <div className="obs-header-right" style={{ flexWrap: "nowrap" }}>
-          <span className="obs-badge" title="Ukuran dan jarak dikompresi agar semua benda muat di layar">Visualisasi tidak sesuai skala</span>
-          <QualityMenu choice={choice} resolved={resolved} superiorSnapshot={superiorSnapshot} onChange={changeQuality} />
-          <a className="obs-return" style={{ whiteSpace: "nowrap", flex: "none" }} href={returnTo ?? MAIN_SITE_LOGIN_URL}>↩ Kembali ke Astrova</a>
-        </div>
-      </header>
 
-      {debug && <div id="obs-debug" className="obs-debug" aria-hidden="true">memuat statistik…</div>}
+          <LayerMenu layers={layers} onToggle={toggleLayer} />
 
-      {view.planetId && (
-        <InfoCard id={view.planetId} rotationEnabled={rotationEnabled} onToggleRotation={toggleRotation} />
+          {showSpeedHint && selectedPlanetId && (
+            <SpeedHint
+              key={selectedPlanetId}
+              speed={speed}
+              planetName={PLANET_BY_ID[selectedPlanetId].name}
+              onPause={pauseFromHint}
+              onSlow={slowFromHint}
+              onClose={closeSpeedHint}
+              onAutoHide={autoHideSpeedHint}
+            />
+          )}
+
+          {showHint && !showSpeedHint && (resolved === "performance" || resolved === "balanced") && (
+            <QualityHint level={resolved} onOpenMenu={openQualityMenu} onDismiss={dismissHint} onAutoHide={autoHideHint} />
+          )}
+
+          <footer className="obs-footer">
+            <PlanetNav selectedId={view.planetId} onSelect={onSelect} />
+            <SimControls speed={speed} onSpeed={changeSpeed} onReset={resetTime} timeLabelId="obs-time" />
+            <p style={{ margin: 0, fontSize: "0.68rem", color: "var(--muted)", textAlign: "center" }}>
+              Astrova Observatory dikembangkan oleh Viky Aditama, bagian dari{" "}
+              <a href={MAIN_SITE_ORIGIN} style={{ color: "inherit" }}>Astrova</a>.
+            </p>
+            <p style={{ margin: 0, fontSize: "0.68rem", color: "var(--muted)", textAlign: "center" }}>
+              <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener noreferrer" style={{ color: "inherit" }}>Solar System Scope</a>
+              {" berlisensi "}
+              <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer" style={{ color: "inherit" }}>CC BY 4.0</a>
+              , berbasis Data NASA
+            </p>
+          </footer>
+        </>
       )}
 
-      <LayerMenu layers={layers} onToggle={toggleLayer} />
-
-      {showSpeedHint && selectedPlanetId && (
-        <SpeedHint
-          key={selectedPlanetId}
-          speed={speed}
-          planetName={PLANET_BY_ID[selectedPlanetId].name}
-          onPause={pauseFromHint}
-          onSlow={slowFromHint}
-          onClose={closeSpeedHint}
-          onAutoHide={autoHideSpeedHint}
+      {cinematicOpen && (
+        <CinematicOverlay
+          stage={cinematicStage}
+          scene={cinematicScene}
+          shot={cinematicShot}
+          cue={cinematicCue}
+          openingPhase={openingPhase}
+          qualityLevel={resolved}
+          soundOn={soundOn}
+          subtitlesOn={subtitlesOn}
+          narrationOn={narrationOn}
+          musicVolume={musicVolume}
+          narrationVolume={narrationVolume}
+          onPlay={playCinematic}
+          onTogglePause={toggleCinematicPause}
+          onSkipIntro={skipCinematicIntro}
+          onReplay={playCinematic}
+          onToggleSound={toggleCinematicSound}
+          onToggleSubtitles={toggleCinematicSubtitles}
+          onToggleNarration={toggleCinematicNarration}
+          onMusicVolume={changeMusicVolume}
+          onNarrationVolume={changeNarrationVolume}
+          onExit={exitCinematic}
         />
       )}
-
-      {showHint && !showSpeedHint && (resolved === "performance" || resolved === "balanced") && (
-        <QualityHint level={resolved} onOpenMenu={openQualityMenu} onDismiss={dismissHint} onAutoHide={autoHideHint} />
-      )}
-
-      <footer className="obs-footer">
-        <PlanetNav selectedId={view.planetId} onSelect={onSelect} />
-        <SimControls speed={speed} onSpeed={changeSpeed} onReset={resetTime} timeLabelId="obs-time" />
-        <p style={{ margin: 0, fontSize: "0.68rem", color: "var(--muted)", textAlign: "center" }}>
-          Astrova Observatory dikembangkan oleh Viky Aditama, bagian dari{" "}
-          <a href={MAIN_SITE_ORIGIN} style={{ color: "inherit" }}>Astrova</a>.
-        </p>
-        <p style={{ margin: 0, fontSize: "0.68rem", color: "var(--muted)", textAlign: "center" }}>
-          <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener noreferrer" style={{ color: "inherit" }}>Solar System Scope</a>
-          {" berlisensi "}
-          <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer" style={{ color: "inherit" }}>CC BY 4.0</a>
-          , berbasis Data NASA
-        </p>
-      </footer>
 
       {!ready && !noWebgl && (
         <div className="obs-loading" role="status">

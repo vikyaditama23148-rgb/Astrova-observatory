@@ -299,8 +299,8 @@ function useStagedTexture(p: PlanetData, targetSize: number, priority: boolean, 
 /* ---------- Component ---------- */
 
 export function Planet({ data, index }: { data: PlanetData; index: number }) {
-  const { sim, bodies, quality, qualityLevel, superiorConfig, maxTextureSize, view, onSelect, onTextureUpgraded } = useScene();
-  const selected = view.planetId === data.id;
+  const { sim, bodies, quality, qualityLevel, superiorConfig, maxTextureSize, view, cinematicActive, onSelect, onTextureUpgraded } = useScene();
+  const selected = !cinematicActive && view.planetId === data.id;
   const isEarth = data.id === "earth";
   const isSaturn = data.id === "saturn";
   const isSuperior = qualityLevel === "superior";
@@ -478,9 +478,11 @@ export function Planet({ data, index }: { data: PlanetData; index: number }) {
         </mesh>
       )}
       {/* Pure-three label (no DOM): avoids drei <Html>, which created its own React root and caused removeChild errors. */}
-      <sprite position={[0, radius * 1.9 + 0.5, 0]} scale={[0.17, 0.0425, 1]} raycast={() => null} renderOrder={10}>
-        <spriteMaterial map={labelTexture} transparent depthTest={false} sizeAttenuation={false} toneMapped={false} />
-      </sprite>
+      {!cinematicActive && (
+        <sprite position={[0, radius * 1.9 + 0.5, 0]} scale={[0.17, 0.0425, 1]} raycast={() => null} renderOrder={10}>
+          <spriteMaterial map={labelTexture} transparent depthTest={false} sizeAttenuation={false} toneMapped={false} />
+        </sprite>
+      )}
     </group>
   );
 }
