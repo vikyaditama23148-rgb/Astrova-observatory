@@ -11,10 +11,22 @@ export const SOUNDTRACK_META = {
   encodedDurationSec: 141.662,
 } as const;
 
-const OPENING_FADE_IN_SEC = 1.8;
-const CLOSING_FADE_START_SEC = 139.6;
+export interface SoundtrackConfig {
+  url: string;
+  encodedDurationSec: number;
+  fadeInSec?: number;
+  fadeStartSec?: number;
+}
+
+const DEFAULT_FADE_IN_SEC = 1.8;
+const DEFAULT_FADE_START_SEC = 139.6;
 
 export class CinematicAudioManager {
+  private readonly trackUrl: string;
+  private readonly encodedDurationSec: number;
+  private readonly fadeInSec: number;
+  private readonly fadeStartSec: number;
+
   private audio: HTMLAudioElement | null = null;
   private musicVolume = 0.65;
   private muted = false;
@@ -22,16 +34,23 @@ export class CinematicAudioManager {
   private endedNaturally = false;
   private loadFailed = false;
 
-  // Fallback Web Audio ambient synth (used only if `/audio/spacedock.mp3` fails to load)
+  // Fallback Web Audio ambient synth (used only if audio file fails to load)
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private droneOsc: OscillatorNode | null = null;
+
+  constructor(config?: SoundtrackConfig) {
+    this.trackUrl = config?.url ?? SOUNDTRACK_URL;
+    this.encodedDurationSec = config?.encodedDurationSec ?? SOUNDTRACK_META.encodedDurationSec;
+    this.fadeInSec = config?.fadeInSec ?? DEFAULT_FADE_IN_SEC;
+    this.fadeStartSec = config?.fadeStartSec ?? DEFAULT_FADE_START_SEC;
+  }
 
   init(): boolean {
     if (typeof window === "undefined") return false;
     if (!this.audio && typeof Audio !== "undefined") {
       try {
-        const el = new Audio(SOUNDTRACK_URL);
+        const el = new Audio(this.trackUrl);
         el.loop = false;
         el.preload = "auto";
         el.volume = 0;
@@ -52,19 +71,19 @@ export class CinematicAudioManager {
 
   private computeGain(elapsedSec: number): number {
     if (this.muted || !this.active) return 0;
-    const fadeIn = Math.min(1, Math.max(0, elapsedSec / OPENING_FADE_IN_SEC));
+    const fadeIn = Math.min(1, Math.max(0, elapsedSec / this.fadeInSec));
     const dur = this.getTrackDuration();
-    const fadeEnd = Math.max(CLOSING_FADE_START_SEC, dur - 0.15);
+    const fadeEnd = Math.max(this.fadeStartSec, dur - 0.15);
     let fadeOut = 1;
-    if (elapsedSec > CLOSING_FADE_START_SEC && fadeEnd > CLOSING_FADE_START_SEC) {
-      fadeOut = Math.max(0, 1 - (elapsedSec - CLOSING_FADE_START_SEC) / (fadeEnd - CLOSING_FADE_START_SEC));
+    if (elapsedSec > this.fadeStartSec && fadeEnd > this.fadeStartSec) {
+      fadeOut = Math.max(0, 1 - (elapsedSec - this.fadeStartSec) / (fadeEnd - this.fadeStartSec));
     }
     return Math.max(0, Math.min(1, this.musicVolume * fadeIn * fadeOut));
   }
 
   getTrackDuration(): number {
     const d = this.audio?.duration;
-    return typeof d === "number" && Number.isFinite(d) && d > 10 ? d : SOUNDTRACK_META.encodedDurationSec;
+    return typeof d === "number" && Number.isFinite(d) && d > 10 ? d : this.encodedDurationSec;
   }
 
   start(seekSec = 0): void {

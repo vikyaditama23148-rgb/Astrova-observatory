@@ -3,7 +3,7 @@ import { memo, useMemo } from "react";
 import { Canvas } from "@react-three/fiber";
 import type { DeviceHints } from "@/lib/performance/quality";
 import type { AdaptiveSnapshot, AdaptiveTier } from "@/lib/performance/superior";
-import { SolarSystem, type CinematicRunnerProps } from "./SolarSystem";
+import { SolarSystem, type CinematicRunnerProps, type Cinematic2RunnerProps } from "./SolarSystem";
 import { DebugStats } from "./DebugStats";
 import { SceneProvider, type ObservatoryScene } from "./context";
 
@@ -13,12 +13,13 @@ export interface CanvasProps {
   qualityLabel: string;
   debug: boolean;
   cinematic: CinematicRunnerProps | null;
+  cinematic2: Cinematic2RunnerProps | null;
   onReady: () => void;
   onTierChange: (tier: AdaptiveTier) => void;
   onSnapshot: (snap: AdaptiveSnapshot) => void;
 }
 
-const ObservatoryCanvas = memo(function ObservatoryCanvas({ scene, hints, qualityLabel, debug, cinematic, onReady, onTierChange, onSnapshot }: CanvasProps) {
+const ObservatoryCanvas = memo(function ObservatoryCanvas({ scene, hints, qualityLabel, debug, cinematic, cinematic2, onReady, onTierChange, onSnapshot }: CanvasProps) {
   const q = scene.quality;
   const dpr = useMemo<[number, number]>(() => [1, q.maxDpr], [q.maxDpr]);
   const camera = useMemo(() => ({ position: [0, 62, 108] as [number, number, number], fov: 45, near: 0.05, far: 2000 }), []);
@@ -37,7 +38,7 @@ const ObservatoryCanvas = memo(function ObservatoryCanvas({ scene, hints, qualit
       aria-label="Tampilan 3D Tata Surya. Gunakan daftar planet di layar untuk memilih tanpa mouse."
     >
       <SceneProvider value={scene}>
-        <SolarSystem hints={hints} cinematic={cinematic} onTierChange={onTierChange} onSnapshot={onSnapshot} />
+        <SolarSystem hints={hints} cinematic={cinematic} cinematic2={cinematic2} onTierChange={onTierChange} onSnapshot={onSnapshot} />
         {debug && <DebugStats outputId="obs-debug" quality={qualityLabel} />}
       </SceneProvider>
     </Canvas>

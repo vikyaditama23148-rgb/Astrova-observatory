@@ -19,7 +19,7 @@ import { SpeedHint } from "@/components/ui/SpeedHint";
 import { QualityMenu } from "@/components/ui/QualityMenu";
 import { SimControls } from "@/components/ui/SimControls";
 import { DEFAULT_LAYERS, type Layers, type ObservatoryScene, type SimState } from "./context";
-import type { CinematicRunnerProps } from "./SolarSystem";
+import type { CinematicRunnerProps, Cinematic2RunnerProps } from "./SolarSystem";
 import type { CinematicExportBridge } from "@/components/cinematic/CinematicDirector";
 import { CinematicAudioManager } from "@/lib/cinematic/audio";
 import { CinematicNarrationManager } from "@/lib/cinematic/narration";
@@ -37,7 +37,16 @@ import {
   type NarrationCue,
   type OpeningPhaseId,
 } from "@/lib/cinematic/timeline";
+import {
+  CINEMATIC2_ACTS,
+  CINEMATIC2_SOUNDTRACK_META,
+  CINEMATIC2_SOUNDTRACK_URL,
+  type Cinematic2ActDef,
+  type Cinematic2Cue,
+} from "@/lib/cinematic2/timeline";
 import { CinematicOverlay, type CinematicStage } from "@/components/cinematic/CinematicOverlay";
+import { Cinematic2Overlay, type Cinematic2Stage } from "@/components/cinematic2/Cinematic2Overlay";
+import { TheaterLauncher } from "@/components/cinematic/TheaterLauncher";
 import type * as THREE from "three";
 
 const ObservatoryCanvas = dynamic(() => import("./ObservatoryCanvas"), { ssr: false });
@@ -68,7 +77,10 @@ export function ObservatoryApp() {
   const [superiorTier, setSuperiorTier] = useState<AdaptiveTier>(0);
   const [superiorSnapshot, setSuperiorSnapshot] = useState<AdaptiveSnapshot | null>(null);
 
-  // Cinematic 120s Documentary state
+  // Theater launcher & Cinematic Documentaries
+  const [theaterOpen, setTheaterOpen] = useState(false);
+
+  // Cinematic I (142s) state
   const [cinematicOpen, setCinematicOpen] = useState(false);
   const [cinematicStage, setCinematicStage] = useState<CinematicStage>("lobby");
   const [cinematicScene, setCinematicScene] = useState<CinematicSceneDef>(CINEMATIC_SCENES[0]);
@@ -86,11 +98,21 @@ export function ObservatoryApp() {
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportUrl, setExportUrl] = useState<string | null>(null);
 
+  // Cinematic II (175s — THE ORIGIN OF EVERYTHING) state
+  const [cinematic2Open, setCinematic2Open] = useState(false);
+  const [cinematic2Stage, setCinematic2Stage] = useState<Cinematic2Stage>("lobby");
+  const [cinematic2Act, setCinematic2Act] = useState<Cinematic2ActDef>(CINEMATIC2_ACTS[0]);
+  const [cinematic2Cue, setCinematic2Cue] = useState<Cinematic2Cue | null>(null);
+  const [sound2On, setSound2On] = useState(true);
+  const [subtitles2On, setSubtitles2On] = useState(true);
+
   const sim = useRef<SimState>({ hours: 0, rotHours: 0, speed: 10, rotationEnabled: true });
   const bodies = useRef(new Map<string, THREE.Object3D>());
   const savedSimRef = useRef<SimState | null>(null);
   const cinematicElapsedRef = useRef(0);
+  const cinematic2ElapsedRef = useRef(0);
   const audioRef = useRef<CinematicAudioManager | null>(null);
+  const audio2Ref = useRef<CinematicAudioManager | null>(null);
   const narrationRef = useRef<CinematicNarrationManager | null>(null);
   const exportBridgeRef = useRef<CinematicExportBridge | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
@@ -123,18 +145,19 @@ export function ObservatoryApp() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !cinematicOpen) dispatch({ type: "reset" });
+      if (e.key === "Escape" && !cinematicOpen && !cinematic2Open && !theaterOpen) dispatch({ type: "reset" });
       if ((e.key === "d" || e.key === "D") && e.shiftKey && !(e.target instanceof HTMLSelectElement)) setDebug((v) => !v);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [cinematicOpen]);
+  }, [cinematicOpen, cinematic2Open, theaterOpen]);
 
   useEffect(() => {
     return () => {
       exportAbortRef.current?.abort();
       if (exportUrlRef.current) URL.revokeObjectURL(exportUrlRef.current);
       audioRef.current?.dispose();
+      audio2Ref.current?.dispose();
       narrationRef.current?.dispose();
     };
   }, []);
@@ -221,7 +244,16 @@ export function ObservatoryApp() {
   }, []);
 
   const enterCinematic = useCallback(() => {
-    savedSimRef.current = { ...sim.current };
+    setTheaterOpen(true);
+  }, []);
+
+  const enterFilm1 = useCallback(() => {
+    audio2Ref.current?.dispose();
+    audio2Ref.current = null;
+    setCinematic2Open(false);
+    setCinematic2Stage("lobby");
+    setTheaterOpen(false);
+    if (!savedSimRef.current) savedSimRef.current = { ...sim.current };
     cinematicElapsedRef.current = 0;
     setCinematicScene(CINEMATIC_SCENES[0]);
     setCinematicShot(CINEMATIC_SHOTS[0]);
@@ -229,6 +261,103 @@ export function ObservatoryApp() {
     setOpeningPhase("into-darkness");
     setCinematicStage("lobby");
     setCinematicOpen(true);
+  }, []);
+
+  const ensureAudio2 = useCallback(() => {
+    if (!audio2Ref.current) {
+      audio2Ref.current = new CinematicAudioManager({
+        url: CINEMATIC2_SOUNDTRACK_URL,
+        encodedDurationSec: CINEMATIC2_SOUNDTRACK_META.encodedDurationSec,
+        fadeInSec: CINEMATIC2_SOUNDTRACK_META.fadeInSec,
+        fadeStartSec: CINEMATIC2_SOUNDTRACK_META.fadeStartSec,
+      });
+    }
+    return audio2Ref.current;
+  }, []);
+
+  const enterFilm2 = useCallback(() => {
+    exportAbortRef.current?.abort();
+    audioRef.current?.dispose();
+    audioRef.current = null;
+    narrationRef.current?.dispose();
+    narrationRef.current = null;
+    setCinematicOpen(false);
+    setCinematicStage("lobby");
+    setTheaterOpen(false);
+    if (!savedSimRef.current) savedSimRef.current = { ...sim.current };
+    cinematic2ElapsedRef.current = 0;
+    setCinematic2Act(CINEMATIC2_ACTS[0]);
+    setCinematic2Cue(null);
+    setCinematic2Stage("lobby");
+    setCinematic2Open(true);
+  }, []);
+
+  const playCinematic2 = useCallback(() => {
+    const audio2 = ensureAudio2();
+    cinematic2ElapsedRef.current = 0;
+    setCinematic2Act(CINEMATIC2_ACTS[0]);
+    setCinematic2Cue(null);
+    audio2.setMusicVolume(0.75);
+    audio2.setMuted(!sound2On);
+    audio2.start(0);
+    setCinematic2Stage("playing");
+  }, [ensureAudio2, sound2On]);
+
+  const toggleCinematic2Pause = useCallback(() => {
+    const audio2 = ensureAudio2();
+    setCinematic2Stage((prev) => {
+      if (prev === "playing") {
+        audio2.pause();
+        return "paused";
+      }
+      if (prev === "paused") {
+        audio2.resume(cinematic2ElapsedRef.current);
+        return "playing";
+      }
+      return prev;
+    });
+  }, [ensureAudio2]);
+
+  const restartCinematic2 = useCallback(() => {
+    playCinematic2();
+  }, [playCinematic2]);
+
+  const toggleCinematic2Sound = useCallback(() => {
+    setSound2On((prev) => {
+      const next = !prev;
+      audio2Ref.current?.setMuted(!next);
+      return next;
+    });
+  }, []);
+
+  const toggleCinematic2Subtitles = useCallback(() => setSubtitles2On((v) => !v), []);
+
+  const onCinematic2FrameSync = useCallback((elapsedSec: number) => {
+    audio2Ref.current?.syncTimeline(elapsedSec);
+  }, []);
+
+  const onCinematic2StateChange = useCallback((act: Cinematic2ActDef, cue: Cinematic2Cue | null) => {
+    setCinematic2Act(act);
+    setCinematic2Cue(cue);
+  }, []);
+
+  const onCinematic2Complete = useCallback(() => {
+    setCinematic2Stage("completed");
+    audio2Ref.current?.pause();
+  }, []);
+
+  const exitCinematic2 = useCallback(() => {
+    audio2Ref.current?.dispose();
+    audio2Ref.current = null;
+    if (savedSimRef.current) {
+      sim.current.hours = savedSimRef.current.hours;
+      sim.current.rotHours = savedSimRef.current.rotHours;
+      sim.current.speed = savedSimRef.current.speed;
+      sim.current.rotationEnabled = savedSimRef.current.rotationEnabled;
+      savedSimRef.current = null;
+    }
+    setCinematic2Open(false);
+    setCinematic2Stage("lobby");
   }, []);
 
   const playCinematic = useCallback(() => {
@@ -424,9 +553,12 @@ export function ObservatoryApp() {
     audioRef.current?.pause();
   }, []);
 
-  const cinematicActive = cinematicOpen && (cinematicStage !== "lobby" || exportingMp4);
+  const cinematic1Active = cinematicOpen && (cinematicStage !== "lobby" || exportingMp4);
+  const cinematic2Active = cinematic2Open && cinematic2Stage !== "lobby";
+  const cinematicActive = cinematic1Active || cinematic2Active;
+
   const cinematicRunner: CinematicRunnerProps | null = useMemo(
-    () => (cinematicActive ? {
+    () => (cinematic1Active ? {
       playing: cinematicStage === "playing" && !exportingMp4,
       elapsedRef: cinematicElapsedRef,
       onFrameSync: onCinematicFrameSync,
@@ -434,7 +566,18 @@ export function ObservatoryApp() {
       onComplete: onCinematicComplete,
       onRegisterExportBridge: registerExportBridge,
     } : null),
-    [cinematicActive, cinematicStage, exportingMp4, onCinematicFrameSync, onCinematicStateChange, onCinematicComplete, registerExportBridge],
+    [cinematic1Active, cinematicStage, exportingMp4, onCinematicFrameSync, onCinematicStateChange, onCinematicComplete, registerExportBridge],
+  );
+
+  const cinematic2Runner: Cinematic2RunnerProps | null = useMemo(
+    () => (cinematic2Active ? {
+      playing: cinematic2Stage === "playing",
+      elapsedRef: cinematic2ElapsedRef,
+      onFrameSync: onCinematic2FrameSync,
+      onStateChange: onCinematic2StateChange,
+      onComplete: onCinematic2Complete,
+    } : null),
+    [cinematic2Active, cinematic2Stage, onCinematic2FrameSync, onCinematic2StateChange, onCinematic2Complete],
   );
 
   const scene: ObservatoryScene = useMemo(
@@ -469,6 +612,7 @@ export function ObservatoryApp() {
               qualityLabel={resolved}
               debug={debug}
               cinematic={cinematicRunner}
+              cinematic2={cinematic2Runner}
               onReady={onReady}
               onTierChange={setSuperiorTier}
               onSnapshot={setSuperiorSnapshot}
@@ -477,7 +621,7 @@ export function ObservatoryApp() {
         ) : null}
       </div>
 
-      {!cinematicOpen && (
+      {!cinematicOpen && !cinematic2Open && (
         <>
           <header className="obs-header">
             <div>
@@ -588,6 +732,32 @@ export function ObservatoryApp() {
           onCancelMp4Export={cancelMp4Export}
           onClearExportState={clearExportState}
           onExit={exitCinematic}
+        />
+      )}
+
+      {cinematic2Open && (
+        <Cinematic2Overlay
+          stage={cinematic2Stage}
+          act={cinematic2Act}
+          cue={cinematic2Cue}
+          qualityLevel={resolved}
+          soundOn={sound2On}
+          subtitlesOn={subtitles2On}
+          onPlay={playCinematic2}
+          onTogglePause={toggleCinematic2Pause}
+          onRestart={restartCinematic2}
+          onToggleSound={toggleCinematic2Sound}
+          onToggleSubtitles={toggleCinematic2Subtitles}
+          onSwitchToFilm1={enterFilm1}
+          onExit={exitCinematic2}
+        />
+      )}
+
+      {theaterOpen && !cinematicOpen && !cinematic2Open && (
+        <TheaterLauncher
+          onSelectFilm1={enterFilm1}
+          onSelectFilm2={enterFilm2}
+          onClose={() => setTheaterOpen(false)}
         />
       )}
 
