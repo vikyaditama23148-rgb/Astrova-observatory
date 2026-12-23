@@ -5,6 +5,7 @@ import { SUN_VISUAL_RADIUS, visualOrbitRadius, visualRadius } from "@/lib/render
 import { orbitAngle, orbitPosition } from "@/lib/simulation/clock";
 import { SOUNDTRACK_META, SOUNDTRACK_URL } from "@/lib/cinematic/audio";
 import { evaluateCinematicCamera } from "@/lib/cinematic/camera";
+import { sha256Hex, verifyDownloadKeyword } from "@/lib/cinematic/exportGate";
 import {
   CINEMATIC_DURATION_SEC,
   CINEMATIC_SCENES,
@@ -106,5 +107,21 @@ describe("Cinematic camera continuity & collision safety (0..142s)", () => {
 
     expect(maxStepDist).toBeGreaterThan(0);
     expect(prev.fadeBlack).toBeCloseTo(1, 3);
+  });
+});
+
+describe("MP4 download keyword gate", () => {
+  it("accepts the exact authorized keyword and trims surrounding whitespace", () => {
+    expect(sha256Hex("Viky Aditama")).toBe("21a28a2238881cdb898a9be857a736ebcaac7d3500fd10110d6705528e4685e0");
+    expect(verifyDownloadKeyword("Viky Aditama")).toBe(true);
+    expect(verifyDownloadKeyword("  Viky Aditama  ")).toBe(true);
+  });
+
+  it("rejects empty, wrong-case, or incorrect keywords", () => {
+    expect(verifyDownloadKeyword("")).toBe(false);
+    expect(verifyDownloadKeyword("   ")).toBe(false);
+    expect(verifyDownloadKeyword("viky aditama")).toBe(false);
+    expect(verifyDownloadKeyword("Viky Aditama 123")).toBe(false);
+    expect(verifyDownloadKeyword("astrova")).toBe(false);
   });
 });

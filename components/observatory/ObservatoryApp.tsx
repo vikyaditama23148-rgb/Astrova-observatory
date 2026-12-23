@@ -20,8 +20,15 @@ import { QualityMenu } from "@/components/ui/QualityMenu";
 import { SimControls } from "@/components/ui/SimControls";
 import { DEFAULT_LAYERS, type Layers, type ObservatoryScene, type SimState } from "./context";
 import type { CinematicRunnerProps } from "./SolarSystem";
+import type { CinematicExportBridge } from "@/components/cinematic/CinematicDirector";
 import { CinematicAudioManager } from "@/lib/cinematic/audio";
 import { CinematicNarrationManager } from "@/lib/cinematic/narration";
+import {
+  exportCinematicMp4,
+  isMp4ExportSupported,
+  type ExportProgress,
+  type ExportResolution,
+} from "@/lib/cinematic/mp4Exporter";
 import {
   CINEMATIC_SCENES,
   CINEMATIC_SHOTS,
@@ -73,6 +80,11 @@ export function ObservatoryApp() {
   const [narrationOn, setNarrationOn] = useState(false);
   const [musicVolume, setMusicVolume] = useState(0.65);
   const [narrationVolume, setNarrationVolume] = useState(0.85);
+  const [mp4Supported, setMp4Supported] = useState(false);
+  const [exportingMp4, setExportingMp4] = useState(false);
+  const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportUrl, setExportUrl] = useState<string | null>(null);
 
   const sim = useRef<SimState>({ hours: 0, rotHours: 0, speed: 10, rotationEnabled: true });
   const bodies = useRef(new Map<string, THREE.Object3D>());
@@ -80,11 +92,15 @@ export function ObservatoryApp() {
   const cinematicElapsedRef = useRef(0);
   const audioRef = useRef<CinematicAudioManager | null>(null);
   const narrationRef = useRef<CinematicNarrationManager | null>(null);
+  const exportBridgeRef = useRef<CinematicExportBridge | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
+  const exportUrlRef = useRef<string | null>(null);
 
   // One-time client setup (deferred a frame: reads browser-only state without a synchronous setState in the effect).
   useEffect(() => {
     const raf = window.requestAnimationFrame(() => {
       setCaps(detectCapabilities());
+      setMp4Supported(isMp4ExportSupported());
       setReducedMotion(window.matchMedia("(prefers-reduced-motion: reduce)").matches);
       try {
         const stored = window.localStorage.getItem(QUALITY_STORAGE_KEY);
@@ -116,6 +132,8 @@ export function ObservatoryApp() {
 
   useEffect(() => {
     return () => {
+      exportAbortRef.current?.abort();
+      if (exportUrlRef.current) URL.revokeObjectURL(exportUrlRef.current);
       audioRef.current?.dispose();
       narrationRef.current?.dispose();
     };
@@ -255,7 +273,93 @@ export function ObservatoryApp() {
     setOpeningPhase(null);
   }, [ensureAudioManagers]);
 
+  const clearExportState = useCallback(() => {
+    setExportError(null);
+    setExportProgress(null);
+    if (exportUrlRef.current) {
+      URL.revokeObjectURL(exportUrlRef.current);
+      exportUrlRef.current = null;
+    }
+    setExportUrl(null);
+  }, []);
+
+  const cancelMp4Export = useCallback(() => {
+    exportAbortRef.current?.abort();
+  }, []);
+
+  const beforeOpenExport = useCallback(() => {
+    if (cinematicStage === "playing") {
+      audioRef.current?.pause();
+      narrationRef.current?.pause();
+      setCinematicStage("paused");
+    }
+  }, [cinematicStage]);
+
+  const registerExportBridge = useCallback((bridge: CinematicExportBridge | null) => {
+    exportBridgeRef.current = bridge;
+  }, []);
+
+  const startMp4Export = useCallback(
+    async (resolution: ExportResolution, includeSubtitles: boolean) => {
+      clearExportState();
+      const prevElapsed = cinematicElapsedRef.current;
+      const ac = new AbortController();
+      exportAbortRef.current = ac;
+      setExportingMp4(true);
+      setExportProgress({ phase: "preparing", percent: 0, message: "Menyiapkan renderer 3D untuk ekspor MP4…" });
+
+      // Wait up to ~1s for CinematicDirector bridge if export was started from the lobby screen.
+      let bridge = exportBridgeRef.current;
+      for (let i = 0; i < 30 && !bridge && !ac.signal.aborted; i++) {
+        await new Promise((r) => window.setTimeout(r, 32));
+        bridge = exportBridgeRef.current;
+      }
+
+      if (!bridge) {
+        setExportingMp4(false);
+        setExportError("Renderer 3D belum siap. Silakan coba lagi.");
+        exportAbortRef.current = null;
+        return;
+      }
+
+      bridge.beginOfflineRender();
+      try {
+        const blob = await exportCinematicMp4({
+          webglCanvas: bridge.webglCanvas,
+          renderSceneAtTime: (t) => bridge.renderAtTime(t),
+          resolution,
+          includeSubtitles,
+          signal: ac.signal,
+          onProgress: (p) => setExportProgress(p),
+        });
+
+        const url = URL.createObjectURL(blob);
+        exportUrlRef.current = url;
+        setExportUrl(url);
+
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "ASTROVA-Journey-Through-The-Solar-System.mp4";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      } catch (err) {
+        if (!(err instanceof DOMException && err.name === "AbortError")) {
+          setExportError(err instanceof Error ? err.message : "Gagal mengekspor video MP4.");
+        }
+      } finally {
+        bridge.endOfflineRender(prevElapsed);
+        exportAbortRef.current = null;
+        setExportingMp4(false);
+      }
+    },
+    [clearExportState],
+  );
+
   const exitCinematic = useCallback(() => {
+    exportAbortRef.current?.abort();
+    clearExportState();
+    setExportingMp4(false);
     audioRef.current?.dispose();
     audioRef.current = null;
     narrationRef.current?.dispose();
@@ -269,7 +373,7 @@ export function ObservatoryApp() {
     }
     setCinematicOpen(false);
     setCinematicStage("lobby");
-  }, []);
+  }, [clearExportState]);
 
   const toggleCinematicSound = useCallback(() => {
     setSoundOn((prev) => {
@@ -320,16 +424,17 @@ export function ObservatoryApp() {
     audioRef.current?.pause();
   }, []);
 
-  const cinematicActive = cinematicOpen && cinematicStage !== "lobby";
+  const cinematicActive = cinematicOpen && (cinematicStage !== "lobby" || exportingMp4);
   const cinematicRunner: CinematicRunnerProps | null = useMemo(
     () => (cinematicActive ? {
-      playing: cinematicStage === "playing",
+      playing: cinematicStage === "playing" && !exportingMp4,
       elapsedRef: cinematicElapsedRef,
       onFrameSync: onCinematicFrameSync,
       onStateChange: onCinematicStateChange,
       onComplete: onCinematicComplete,
+      onRegisterExportBridge: registerExportBridge,
     } : null),
-    [cinematicActive, cinematicStage, onCinematicFrameSync, onCinematicStateChange, onCinematicComplete],
+    [cinematicActive, cinematicStage, exportingMp4, onCinematicFrameSync, onCinematicStateChange, onCinematicComplete, registerExportBridge],
   );
 
   const scene: ObservatoryScene = useMemo(
@@ -464,6 +569,11 @@ export function ObservatoryApp() {
           narrationOn={narrationOn}
           musicVolume={musicVolume}
           narrationVolume={narrationVolume}
+          mp4Supported={mp4Supported}
+          exportingMp4={exportingMp4}
+          exportProgress={exportProgress}
+          exportError={exportError}
+          exportUrl={exportUrl}
           onPlay={playCinematic}
           onTogglePause={toggleCinematicPause}
           onSkipIntro={skipCinematicIntro}
@@ -473,6 +583,10 @@ export function ObservatoryApp() {
           onToggleNarration={toggleCinematicNarration}
           onMusicVolume={changeMusicVolume}
           onNarrationVolume={changeNarrationVolume}
+          onBeforeOpenExport={beforeOpenExport}
+          onStartMp4Export={startMp4Export}
+          onCancelMp4Export={cancelMp4Export}
+          onClearExportState={clearExportState}
           onExit={exitCinematic}
         />
       )}

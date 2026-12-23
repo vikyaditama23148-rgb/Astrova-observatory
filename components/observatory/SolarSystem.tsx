@@ -6,7 +6,7 @@ import { PLANETS } from "@/data/planets";
 import type { DeviceHints } from "@/lib/performance/quality";
 import type { AdaptiveSnapshot, AdaptiveTier } from "@/lib/performance/superior";
 import type { CinematicSceneDef, CinematicShotDef, NarrationCue, OpeningPhaseId } from "@/lib/cinematic/timeline";
-import { CinematicDirector } from "@/components/cinematic/CinematicDirector";
+import { CinematicDirector, type CinematicExportBridge } from "@/components/cinematic/CinematicDirector";
 import { CosmicOpeningBackdrop } from "@/components/cinematic/CosmicOpeningBackdrop";
 import { OrbitSystem } from "./OrbitSystem";
 import { Planet } from "./Planet";
@@ -31,6 +31,7 @@ export interface CinematicRunnerProps {
     openingPhase: OpeningPhaseId | null,
   ) => void;
   onComplete: () => void;
+  onRegisterExportBridge?: (bridge: CinematicExportBridge | null) => void;
 }
 
 function applyToneMapping(gl: THREE.WebGLRenderer, exposure: number) {
@@ -81,14 +82,15 @@ export function SolarSystem({
       <CameraController disabled={cinematicActive} />
       {cinematic && (
         <>
-          <CosmicOpeningBackdrop elapsedRef={cinematic.elapsedRef} />
           <CinematicDirector
             playing={cinematic.playing}
             elapsedRef={cinematic.elapsedRef}
             onFrameSync={cinematic.onFrameSync}
             onStateChange={cinematic.onStateChange}
             onComplete={cinematic.onComplete}
+            onRegisterExportBridge={cinematic.onRegisterExportBridge}
           />
+          <CosmicOpeningBackdrop elapsedRef={cinematic.elapsedRef} />
         </>
       )}
       {isSuperior && (

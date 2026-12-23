@@ -22,7 +22,10 @@ const ObservatoryCanvas = memo(function ObservatoryCanvas({ scene, hints, qualit
   const q = scene.quality;
   const dpr = useMemo<[number, number]>(() => [1, q.maxDpr], [q.maxDpr]);
   const camera = useMemo(() => ({ position: [0, 62, 108] as [number, number, number], fov: 45, near: 0.05, far: 2000 }), []);
-  const glConfig = useMemo(() => ({ antialias: q.antialias, powerPreference: "high-performance" as const }), [q.antialias]);
+  const glConfig = useMemo(
+    () => ({ antialias: q.antialias, powerPreference: "high-performance" as const, preserveDrawingBuffer: true }),
+    [q.antialias],
+  );
 
   return (
     <Canvas

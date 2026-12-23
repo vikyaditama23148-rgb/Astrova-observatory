@@ -1,6 +1,8 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { QualityLevel } from "@/lib/performance/quality";
+import { verifyDownloadKeyword } from "@/lib/cinematic/exportGate";
+import type { ExportProgress, ExportResolution } from "@/lib/cinematic/mp4Exporter";
 import {
   CINEMATIC_DURATION_SEC,
   formatTimecode,
@@ -24,6 +26,11 @@ export interface CinematicOverlayProps {
   narrationOn: boolean;
   musicVolume: number;
   narrationVolume: number;
+  mp4Supported: boolean;
+  exportingMp4: boolean;
+  exportProgress: ExportProgress | null;
+  exportError: string | null;
+  exportUrl: string | null;
   onPlay: () => void;
   onTogglePause: () => void;
   onSkipIntro: () => void;
@@ -33,6 +40,10 @@ export interface CinematicOverlayProps {
   onToggleNarration: () => void;
   onMusicVolume: (v: number) => void;
   onNarrationVolume: (v: number) => void;
+  onBeforeOpenExport: () => void;
+  onStartMp4Export: (resolution: ExportResolution, includeSubtitles: boolean) => void;
+  onCancelMp4Export: () => void;
+  onClearExportState: () => void;
   onExit: () => void;
 }
 
@@ -176,6 +187,32 @@ const CSS = `
   font-variant-numeric: tabular-nums; font-size: 0.74rem; letter-spacing: 0.08em; color: var(--muted); min-width: 82px; text-align: right;
 }
 .cin-complete-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 18px; pointer-events: auto; }
+.cin-modal-backdrop {
+  position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px;
+  background: rgba(2, 3, 10, 0.82); backdrop-filter: blur(10px); pointer-events: auto;
+}
+.cin-modal {
+  width: min(440px, 100%); padding: 22px 24px; border-radius: 14px;
+  background: rgba(8, 12, 24, 0.96); border: 1px solid var(--line);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.72); color: var(--text);
+}
+.cin-modal h3 { margin: 0 0 6px; font-size: 1rem; letter-spacing: 0.08em; text-transform: uppercase; }
+.cin-modal p { margin: 0 0 14px; font-size: 0.82rem; line-height: 1.5; color: var(--muted); }
+.cin-field { display: flex; gap: 8px; margin-bottom: 10px; }
+.cin-input {
+  flex: 1; min-height: 40px; padding: 0 12px; border-radius: 8px;
+  background: rgba(2, 3, 10, 0.85); border: 1px solid var(--line); color: var(--text); font-size: 0.86rem;
+}
+.cin-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cin-err { margin: 0 0 12px; font-size: 0.78rem; color: #ff8e8e; }
+.cin-export-opts { display: grid; gap: 10px; margin-bottom: 16px; font-size: 0.82rem; }
+.cin-export-opts select {
+  width: 100%; min-height: 38px; padding: 0 10px; border-radius: 8px;
+  background: rgba(2, 3, 10, 0.85); border: 1px solid var(--line); color: var(--text);
+}
+.cin-export-check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.cin-export-check input { width: 17px; height: 17px; accent-color: var(--accent); }
+.cin-modal-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 `;
 
 export function CinematicOverlay(props: CinematicOverlayProps) {
@@ -191,6 +228,11 @@ export function CinematicOverlay(props: CinematicOverlayProps) {
     narrationOn,
     musicVolume,
     narrationVolume,
+    mp4Supported,
+    exportingMp4,
+    exportProgress,
+    exportError,
+    exportUrl,
     onPlay,
     onTogglePause,
     onSkipIntro,
@@ -200,14 +242,62 @@ export function CinematicOverlay(props: CinematicOverlayProps) {
     onToggleNarration,
     onMusicVolume,
     onNarrationVolume,
+    onBeforeOpenExport,
+    onStartMp4Export,
+    onCancelMp4Export,
+    onClearExportState,
     onExit,
   } = props;
 
   const totalTimecode = formatTimecode(CINEMATIC_DURATION_SEC);
   const [audioOpen, setAudioOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [keywordUnlocked, setKeywordUnlocked] = useState(false);
+  const [keywordInput, setKeywordInput] = useState("");
+  const [keywordVisible, setKeywordVisible] = useState(false);
+  const [keywordError, setKeywordError] = useState<string | null>(null);
+  const [resolution, setResolution] = useState<ExportResolution>(
+    qualityLevel === "high" || qualityLevel === "ultra" || qualityLevel === "superior" ? "1080p" : "720p",
+  );
+  const [burnSubtitles, setBurnSubtitles] = useState(subtitlesOn);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const openExportModal = () => {
+    onBeforeOpenExport();
+    setKeywordError(null);
+    setBurnSubtitles(subtitlesOn);
+    setExportModalOpen(true);
+  };
+
+  const closeExportModal = () => {
+    if (exportingMp4) return;
+    setExportModalOpen(false);
+    setKeywordError(null);
+    onClearExportState();
+  };
+
+  const submitKeyword = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (verifyDownloadKeyword(keywordInput)) {
+      setKeywordUnlocked(true);
+      setKeywordError(null);
+      setKeywordInput("");
+    } else {
+      setKeywordError("Kata kunci salah. Akses unduhan ditolak.");
+      inputRef.current?.focus();
+    }
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (exportModalOpen) {
+        if (e.key === "Escape" && !exportingMp4) {
+          setExportModalOpen(false);
+          setKeywordError(null);
+          onClearExportState();
+        }
+        return;
+      }
       if (e.key === "Escape") onExit();
       if (stage === "playing" || stage === "paused") {
         if (e.code === "Space" && !(e.target instanceof HTMLButtonElement)) {
@@ -222,7 +312,7 @@ export function CinematicOverlay(props: CinematicOverlayProps) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [stage, onExit, onTogglePause, onToggleSound, onToggleSubtitles]);
+  }, [stage, exportModalOpen, exportingMp4, onClearExportState, onExit, onTogglePause, onToggleSound, onToggleSubtitles]);
 
   const showCredits = scene.id === "final-signature" || stage === "completed";
   const eduTitle = shot.displayName ?? scene.title;
@@ -244,6 +334,9 @@ export function CinematicOverlay(props: CinematicOverlayProps) {
             <div className="cin-lobby-actions">
               <button type="button" className="cin-btn cin-btn-primary" onClick={onPlay}>
                 ▶ Play Cinematic
+              </button>
+              <button type="button" className="cin-btn" onClick={openExportModal}>
+                ⬇ Unduh MP4
               </button>
               <button type="button" className="cin-btn" onClick={onExit}>
                 Exit Cinematic
@@ -291,6 +384,9 @@ export function CinematicOverlay(props: CinematicOverlayProps) {
               </button>
               <button type="button" className="cin-chip" aria-expanded={audioOpen} onClick={() => setAudioOpen((v) => !v)}>
                 Audio
+              </button>
+              <button type="button" className="cin-btn" onClick={openExportModal}>
+                ⬇ Unduh MP4
               </button>
               <button type="button" className="cin-btn" onClick={onExit}>
                 Exit Cinematic
@@ -355,6 +451,9 @@ export function CinematicOverlay(props: CinematicOverlayProps) {
                     <button type="button" className="cin-btn cin-btn-primary" onClick={onExit}>
                       Enter Exploration Mode
                     </button>
+                    <button type="button" className="cin-btn" onClick={openExportModal}>
+                      ⬇ Unduh MP4
+                    </button>
                     <button type="button" className="cin-btn" onClick={onReplay}>
                       ↺ Replay ({totalTimecode})
                     </button>
@@ -384,6 +483,103 @@ export function CinematicOverlay(props: CinematicOverlayProps) {
               </div>
               <span id="cinematic-timecode" className="cin-timecode">00:00 / {totalTimecode}</span>
             </div>
+          </div>
+        </div>
+      )}
+
+      {exportModalOpen && (
+        <div className="cin-modal-backdrop" role="dialog" aria-modal="true" aria-label="Unduh Film Sinematik MP4">
+          <div className="cin-modal">
+            <h3>Unduh Film Sinematik (MP4)</h3>
+
+            {!keywordUnlocked ? (
+              <form onSubmit={submitKeyword}>
+                <p>Masukkan kata kunci akses untuk membuka fitur unduhan video MP4 berdurasi penuh ({totalTimecode}).</p>
+                <div className="cin-field">
+                  <input
+                    ref={inputRef}
+                    type={keywordVisible ? "text" : "password"}
+                    className="cin-input"
+                    value={keywordInput}
+                    onChange={(e) => {
+                      setKeywordInput(e.target.value);
+                      if (keywordError) setKeywordError(null);
+                    }}
+                    placeholder="Masukkan kata kunci…"
+                    autoComplete="off"
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    className="cin-chip"
+                    onClick={() => setKeywordVisible((v) => !v)}
+                  >
+                    {keywordVisible ? "Tutup" : "Lihat"}
+                  </button>
+                </div>
+                {keywordError && <p className="cin-err" role="alert">{keywordError}</p>}
+                <div className="cin-modal-actions">
+                  <button type="button" className="cin-btn" onClick={closeExportModal}>Batal</button>
+                  <button type="submit" className="cin-btn cin-btn-primary">Verifikasi</button>
+                </div>
+              </form>
+            ) : !mp4Supported ? (
+              <>
+                <p className="cin-err">Peramban ini belum mendukung ekspor MP4. Gunakan Google Chrome, Microsoft Edge, atau Safari versi terbaru.</p>
+                <div className="cin-modal-actions">
+                  <button type="button" className="cin-btn" onClick={closeExportModal}>Tutup</button>
+                </div>
+              </>
+            ) : exportingMp4 ? (
+              <>
+                <p>{exportProgress?.message ?? "Menyiapkan ekspor MP4…"}</p>
+                <div className="cin-progress-track" style={{ marginBottom: 14 }}>
+                  <div className="cin-progress-fill" style={{ width: `${exportProgress?.percent ?? 0}%`, transition: "width 0.15s ease" }} />
+                </div>
+                <div className="cin-modal-actions">
+                  <button type="button" className="cin-btn" onClick={onCancelMp4Export}>Batalkan</button>
+                </div>
+              </>
+            ) : exportUrl ? (
+              <>
+                <p>Berkas MP4 berdurasi penuh ({totalTimecode}) dengan soundtrack Spacedock telah siap dan diunduh.</p>
+                <div className="cin-modal-actions">
+                  <a
+                    href={exportUrl}
+                    download="ASTROVA-Journey-Through-The-Solar-System.mp4"
+                    className="cin-btn cin-btn-primary"
+                    style={{ display: "inline-flex", alignItems: "center", textDecoration: "none" }}
+                  >
+                    ⬇ Simpan Ulang MP4
+                  </a>
+                  <button type="button" className="cin-btn" onClick={closeExportModal}>Tutup</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p>Akses terverifikasi. Render video MP4 berdurasi {totalTimecode} lengkap dengan soundtrack Spacedock (primalhousemusic).</p>
+                <div className="cin-export-opts">
+                  <label>
+                    Resolusi Video
+                    <select value={resolution} onChange={(e) => setResolution(e.target.value as ExportResolution)}>
+                      <option value="720p">720p HD (1280×720) — Cepat</option>
+                      <option value="1080p">1080p Full HD (1920×1080) — Detail Maksimal</option>
+                    </select>
+                  </label>
+                  <label className="cin-export-check">
+                    <input type="checkbox" checked={burnSubtitles} onChange={(e) => setBurnSubtitles(e.target.checked)} />
+                    <span>Sertakan subtitle edukatif dalam video</span>
+                  </label>
+                </div>
+                {exportError && <p className="cin-err" role="alert">{exportError}</p>}
+                <div className="cin-modal-actions">
+                  <button type="button" className="cin-btn" onClick={closeExportModal}>Batal</button>
+                  <button type="button" className="cin-btn cin-btn-primary" onClick={() => onStartMp4Export(resolution, burnSubtitles)}>
+                    Mulai Render &amp; Unduh MP4
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
