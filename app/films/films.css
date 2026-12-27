@@ -1,0 +1,213 @@
+.films-shell {
+  min-height: 100vh;
+  background: radial-gradient(circle at 20% 0%, rgba(28, 52, 108, 0.24), transparent 52%),
+    radial-gradient(circle at 82% 18%, rgba(231, 196, 122, 0.12), transparent 46%),
+    var(--bg);
+  color: var(--text);
+  padding: 24px clamp(16px, 3vw, 40px) 56px;
+}
+
+.films-container {
+  max-width: 1280px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.films-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid rgba(127, 208, 255, 0.18);
+  padding-bottom: 16px;
+}
+
+.films-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.films-kicker {
+  font-size: 0.72rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: #e7c47a;
+  font-weight: 600;
+}
+
+.films-title {
+  margin: 0;
+  font-size: clamp(1.25rem, 2.2vw, 1.85rem);
+  letter-spacing: 0.12em;
+  font-weight: 500;
+  text-transform: uppercase;
+}
+
+.films-subtitle {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.films-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 0.84rem;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.films-back-link:hover {
+  border-color: var(--accent);
+  background: rgba(127, 208, 255, 0.12);
+}
+
+.films-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.films-tab {
+  background: var(--panel);
+  border: 1px solid rgba(127, 208, 255, 0.24);
+  border-radius: 8px;
+  padding: 10px 14px;
+  cursor: pointer;
+  font-size: 0.84rem;
+  text-align: left;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.films-tab:hover {
+  border-color: var(--accent);
+}
+
+.films-tab[aria-pressed="true"] {
+  border-color: #e7c47a;
+  background: rgba(231, 196, 122, 0.14);
+  color: #fff6df;
+}
+
+.films-stage-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 20px;
+  align-items: start;
+}
+
+.films-player-card {
+  background: rgba(4, 7, 16, 0.9);
+  border: 1px solid rgba(127, 208, 255, 0.22);
+  border-radius: 14px;
+  padding: 14px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+
+.films-player-frame {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #02040a;
+}
+
+.films-meta-bar {
+  margin-top: 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.films-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.films-panel {
+  background: var(--panel);
+  border: 1px solid rgba(127, 208, 255, 0.22);
+  border-radius: 12px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.films-panel h2 {
+  margin: 0;
+  font-size: 0.84rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #e7c47a;
+}
+
+.films-control-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.84rem;
+}
+
+.films-control-row select {
+  background: rgba(2, 4, 12, 0.92);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px;
+  min-width: 136px;
+}
+
+.films-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 0.84rem;
+}
+
+.films-toggle input {
+  accent-color: #e7c47a;
+  width: 16px;
+  height: 16px;
+}
+
+.films-cli-box {
+  background: rgba(2, 4, 10, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.76rem;
+  color: #b8dcff;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.films-note {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+@media (max-width: 980px) {
+  .films-stage-grid {
+    grid-template-columns: 1fr;
+  }
+}

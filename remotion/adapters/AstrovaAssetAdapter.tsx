@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ThreeCanvas } from "@remotion/three";
 import { useThree } from "@react-three/fiber";
-import { continueRender, delayRender, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
+import { useDelayRender, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import * as THREE from "three";
 
 import { PLANETS, PLANET_BY_ID } from "@/data/planets";
@@ -697,30 +697,17 @@ const AstrovaDeterministicScene: React.FC<InnerSceneProps> = ({
   );
 };
 
-export const AstrovaCinematic3DStage: React.FC<AstrovaCinematic3DStageProps> = ({
-  mode,
-  elapsedSec,
-  simHours,
-  focusPlanetId = "saturn",
-  sceneProgress,
-}) => {
-  const frame = useCurrentFrame();
-  const { width, height, durationInFrames } = useVideoConfig();
+let sharedTexturesPromise: Promise<LoadedTextures> | null = null;
+let sharedTexturesResolved: LoadedTextures | null = null;
 
-  const [renderHandle] = useState(() => delayRender("Loading Astrova planetary textures"));
-  const [textures, setTextures] = useState<LoadedTextures | null>(null);
-
-  const fallbackWhite = useMemo(() => makeFallbackTexture(220, 220, 230, 255), []);
-  const fallbackTransparent = useMemo(() => makeFallbackTexture(0, 0, 0, 0), []);
-  const coronaTex = useMemo(() => makeCoronaTexture(), []);
-  const uranusRingTex = useMemo(() => makeUranusRingTexture(), []);
-
-  useEffect(() => {
-    let cancelled = false;
+function loadSharedAstrovaTextures(): Promise<LoadedTextures> {
+  if (sharedTexturesResolved) {
+    return Promise.resolve(sharedTexturesResolved);
+  }
+  if (!sharedTexturesPromise) {
     const loader = new THREE.TextureLoader();
     const entries = Object.entries(TEXTURE_PATHS) as Array<[TextureKey, string]>;
-
-    Promise.all(
+    sharedTexturesPromise = Promise.all(
       entries.map(
         ([key, relPath]) =>
           new Promise<[TextureKey, THREE.Texture]>((resolve) => {
@@ -738,26 +725,61 @@ export const AstrovaCinematic3DStage: React.FC<AstrovaCinematic3DStageProps> = (
             );
           }),
       ),
-    )
-      .then((loaded) => {
-        if (cancelled) return;
-        const record = Object.fromEntries(loaded) as LoadedTextures;
-        setTextures(record);
-        continueRender(renderHandle);
+    ).then((loaded) => {
+      const record = Object.fromEntries(loaded) as LoadedTextures;
+      sharedTexturesResolved = record;
+      return record;
+    });
+  }
+  return sharedTexturesPromise;
+}
+
+export const AstrovaCinematic3DStage: React.FC<AstrovaCinematic3DStageProps> = ({
+  mode,
+  elapsedSec,
+  simHours,
+  focusPlanetId = "saturn",
+  sceneProgress,
+}) => {
+  const frame = useCurrentFrame();
+  const { width, height, durationInFrames } = useVideoConfig();
+  const { delayRender, continueRender } = useDelayRender();
+
+  const [textures, setTextures] = useState<LoadedTextures | null>(() => sharedTexturesResolved);
+
+  const fallbackWhite = useMemo(() => makeFallbackTexture(220, 220, 230, 255), []);
+  const fallbackTransparent = useMemo(() => makeFallbackTexture(0, 0, 0, 0), []);
+  const coronaTex = useMemo(() => makeCoronaTexture(), []);
+  const uranusRingTex = useMemo(() => makeUranusRingTexture(), []);
+
+  useEffect(() => {
+    if (textures) return;
+    let cancelled = false;
+    const handle = delayRender("Loading Astrova planetary textures");
+
+    loadSharedAstrovaTextures()
+      .then((record) => {
+        if (!cancelled) {
+          setTextures(record);
+        }
+        continueRender(handle);
       })
       .catch(() => {
-        if (cancelled) return;
-        const fallbackRecord = Object.fromEntries(
-          entries.map(([key]) => [key, fallbackWhite]),
-        ) as unknown as LoadedTextures;
-        setTextures(fallbackRecord);
-        continueRender(renderHandle);
+        if (!cancelled) {
+          const entries = Object.keys(TEXTURE_PATHS) as TextureKey[];
+          const fallbackRecord = Object.fromEntries(
+            entries.map((key) => [key, fallbackWhite]),
+          ) as unknown as LoadedTextures;
+          setTextures(fallbackRecord);
+        }
+        continueRender(handle);
       });
 
     return () => {
       cancelled = true;
+      continueRender(handle);
     };
-  }, [fallbackWhite, renderHandle]);
+  }, [continueRender, delayRender, fallbackWhite, textures]);
 
   const computedProgress =
     sceneProgress ?? (durationInFrames > 1 ? frame / (durationInFrames - 1) : 0);
