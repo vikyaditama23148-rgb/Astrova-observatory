@@ -7,15 +7,25 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "cinematic:studio": "remotion studio remotion/index.ts",
+    "cinematic:render": "remotion render remotion/index.ts SolarSystemJourney out/astrova-solar-system.mp4",
+    "cinematic:render:film2": "remotion render remotion/index.ts CosmicJourney out/astrova-cosmic-journey.mp4",
+    "cinematic:render:4k": "remotion render remotion/index.ts SolarSystemJourney-4K out/astrova-solar-system-4k.mp4 --crf=16",
+    "cinematic:preview": "remotion preview remotion/index.ts",
+    "cinematic:check": "remotion compositions remotion/index.ts"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.1",
+    "@remotion/cli": "4.0.551",
+    "@remotion/three": "4.0.551",
+    "@remotion/transitions": "4.0.551",
     "mp4-muxer": "^5.2.2",
     "next": "^16.3.8",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
+    "remotion": "4.0.551",
     "three": "^0.186.1"
   },
   "devDependencies": {
